@@ -36,6 +36,9 @@ table.sv{border-collapse:collapse;width:100%;min-width:980px}
 .na{color:var(--wa);font-weight:600;font-size:12px}
 .empty{padding:30px;text-align:center;color:var(--mu)}
 .ban{padding:10px 14px;border-radius:10px;margin-bottom:12px;border:1px solid var(--ko);background:rgba(192,57,43,0.1)}
+dialog{border:1px solid var(--bd);border-radius:12px;background:var(--card);color:var(--tx);width:min(720px,94vw);padding:16px}dialog::backdrop{background:rgba(0,0,0,.45)}
+#msgd textarea{width:100%;min-height:340px;font:13px/1.45 Consolas,"Courier New",monospace;resize:vertical}
+.sv tr.gr button{margin-left:10px;padding:2px 10px;font-size:12px;font-weight:600}
 #toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--tx);color:var(--bg);padding:8px 14px;border-radius:8px;display:none;z-index:50}
 /* Report stampato: righe di gruppo e scadenze passate */
 .rep tr.gr td{background:var(--hd);font-weight:700}.rep td.late{color:#c0392b;font-weight:700}
@@ -179,7 +182,7 @@ tbody tr:hover td{filter:none;background-color:rgba(36,87,214,.05)}
   <label>Raggruppa per <select id="grp"><option value="lav">Lavoro</option><option value="per">Persona</option><option value="sca">Scadenza (elenco unico)</option></select></label>
 </div>
 <div class="flt">
-  <span class="btns"><button class="p" id="prt">🖨 Stampa report</button><button id="pdf">Esporta PDF</button><button id="csv">Esporta Excel</button></span>
+  <span class="btns"><button class="p" id="prt">🖨 Stampa report</button><button id="pdf">Esporta PDF</button><button id="csv">Esporta Excel</button><button id="msg" title="Crea il testo del messaggio con i servizi assegnati a una persona">✉ Crea messaggio</button></span>
   <span class="mu" id="cnt"></span>
 </div>
 <div class="bulk" id="bulk" hidden><b id="bn"></b> Assegna a <input id="ba" list="pers" placeholder="Nome o sigla" autocomplete="off"><button class="p" id="bok">Assegna</button><button id="btogli">Togli assegnazione</button><button id="bx">Annulla selezione</button></div>
@@ -187,6 +190,11 @@ tbody tr:hover td{filter:none;background-color:rgba(36,87,214,.05)}
 <p class="mu">Il programma legge i servizi aperti (non spuntati come fatti) dal file <b>dati_lavori.json</b> di CONTROLLO_SISTEM e non lo modifica mai: i servizi si chiudono in CONTROLLO_SISTEM. Le assegnazioni e le note restano in <b>servizi_assegnati.json</b>, nella stessa cartella. I dati si rileggono da soli ogni minuto.</p>
 <datalist id="pers"></datalist>
 </main>
+<dialog id="msgd"><h2 style="margin:0 0 6px;font-size:17px">✉ Messaggio per il dipendente</h2>
+<div class="flt"><label>Per <select id="mchi"></select></label><label><input type="checkbox" id="mtut"> Anche i servizi non assegnati a nessuno</label></div>
+<textarea id="mtxt" spellcheck="true"></textarea>
+<p class="mu" style="margin:6px 0 0">Il testo si può correggere qui. Copialo e incollalo nella sezione messaggi di CONTROLLO_SISTEM (al singolo dipendente o a tutti), oppure in una mail.</p>
+<div class="btns" style="justify-content:flex-end;margin-top:10px"><button id="mcl">Chiudi</button><button class="p" id="mcp">📋 Copia messaggio</button></div></dialog>
 <div id="toast"></div>
 <div id="print"></div>
 
@@ -443,7 +451,7 @@ function render(){
     .map(([l,v,c])=>`<div><small>${l}</small><b class="${v&&c?c:''}">${v}</b></div>`).join('');
   $('cnt').textContent=L.length===A.length?'':'In elenco '+L.length+' servizi su '+A.length+' (filtri attivi)';
   ST.sel.forEach(k=>{if(!L.some(o=>o.k===k))ST.sel.delete(k)});
-  let h='';G.forEach(gr=>{if(gr.t)h+=`<tr class="gr"><td class="c"><input type="checkbox" data-g="${esc(gr.L.map(o=>o.k).join('\n'))}" ${gr.L.every(o=>ST.sel.has(o.k))?'checked':''}></td><td colspan="8">${esc(gr.t)}<small>${gr.L.length} ${gr.L.length===1?'servizio':'servizi'}${gr.sub?' · '+esc(gr.sub):''}</small></td></tr>`;
+  let h='';G.forEach(gr=>{if(gr.t)h+=`<tr class="gr"><td class="c"><input type="checkbox" data-g="${esc(gr.L.map(o=>o.k).join('\n'))}" ${gr.L.every(o=>ST.sel.has(o.k))?'checked':''}></td><td colspan="8">${esc(gr.t)}${g==='per'&&gr.chi?`<button type="button" data-m="${esc(gr.chi)}">✉ Crea messaggio</button>`:''}<small>${gr.L.length} ${gr.L.length===1?'servizio':'servizi'}${gr.sub?' · '+esc(gr.sub):''}</small></td></tr>`;
     gr.L.forEach(o=>{h+=`<tr class="${o.late?'late':''}" data-k="${esc(o.k)}"><td class="c"><input type="checkbox" data-s ${ST.sel.has(o.k)?'checked':''}></td><td class="d">${o.x.d?dIt(o.x.d)+(o.late?' ⚠':''):'<span class="mu">—</span>'}</td><td class="w">${esc(o.x.t)||'<span class="mu">(senza descrizione)</span>'}</td><td style="white-space:nowrap">${esc(o.r.cod)}</td><td class="w">${esc(o.r.nome)}</td><td>${esc(o.r.cliente)}</td><td>${o.r.stato?`<span class="tag">${esc(o.r.stato)}</span>`:''}</td>
 <td><input class="a" data-f="chi" list="pers" value="${esc(o.chi)}" placeholder="da assegnare" autocomplete="off"></td><td><input class="nt" data-f="note" value="${esc(o.note)}" maxlength="200"></td></tr>`})});
   $('tb').innerHTML=h||`<tr><td colspan="9" class="empty">${A.length?'Nessun servizio con questi filtri.':ST.err?'':'Nessun servizio aperto: tutti i servizi di CONTROLLO_SISTEM sono fatti. 🎉'}</td></tr>`;
@@ -488,6 +496,29 @@ $('csv').onclick=async()=>{const L=gruppi(filtrati()).flatMap(g=>g.L);if(!L.leng
   const fn=nomeFile('csv');
   if(window.desktop&&window.desktop.saveFile){const r=await window.desktop.saveFile(fn,txt);toast(r&&r.ok?'File salvato: '+r.file:r&&r.canceled?'Salvataggio annullato':'File non salvato'+(r&&r.error?': '+r.error:''));return}
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'text/csv'}));a.download=fn;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('File scaricato')};
+
+// Messaggio per un dipendente: elenco dei suoi servizi aperti, per lavoro, da copiare in CONTROLLO_SISTEM o in una mail
+function testoMsg(chi,conNA){const L=aperti().filter(o=>o.chi===chi||(conNA&&!o.chi));if(!L.length)return'';
+  const nome=String(chi).trim().split(/\s+/)[0],m=new Map();L.forEach(o=>{if(!m.has(o.r.id))m.set(o.r.id,{r:o.r,L:[]});m.get(o.r.id).L.push(o)});
+  const G=[...m.values()].sort((a,b)=>cmpL({r:a.r},{r:b.r})),sc=L.filter(o=>o.late).length;
+  let t='Ciao '+nome+',\n'+(conNA?'ti segnalo i servizi aperti a te assegnati e quelli ancora da assegnare ('+L.length+' in tutto)':L.length===1?'ti segnalo il servizio aperto a te assegnato':'ti segnalo i '+L.length+' servizi aperti a te assegnati')+':\n';
+  G.forEach(g=>{g.L.sort(cmpD);t+='\n▸ '+lavT(g.r)+(g.r.cliente?' ('+g.r.cliente+')':'')+(g.r.loc?' – '+g.r.loc:'')+'\n';
+    g.L.forEach(o=>{t+='   • '+(o.x.t||'(senza descrizione)')+(o.x.d?' – entro il '+dIt(o.x.d)+(o.late?' (SCADUTO)':''):'')+(!o.chi?' [da assegnare]':'')+(o.note?'\n     Nota: '+o.note:'')+'\n'})});
+  t+='\n'+(sc?'Attenzione: '+(sc===1?'1 servizio è già scaduto, dagli la precedenza.':sc+' servizi sono già scaduti, dagli la precedenza.')+'\n':'')+'Quando un servizio è completato fammelo sapere, così lo segno come fatto.\nGrazie!';
+  return t}
+function apriMsg(chi){const P=[...new Set(aperti().map(o=>o.chi).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'it'));
+  if(!P.length){toast('Prima assegna i servizi a qualcuno');return}
+  if(!chi||!P.includes(chi))chi=($('fch').value&&P.includes($('fch').value))?$('fch').value:P[0];
+  $('mchi').innerHTML=P.map(n=>`<option${n===chi?' selected':''}>${esc(n)}</option>`).join('');$('mtut').checked=false;
+  $('mtxt').value=testoMsg(chi,false);$('msgd').showModal()}
+$('msg').onclick=()=>apriMsg('');
+$('tb').addEventListener('click',e=>{const b=e.target.closest('button[data-m]');if(b)apriMsg(b.dataset.m)});
+$('mchi').onchange=$('mtut').onchange=()=>{$('mtxt').value=testoMsg($('mchi').value,$('mtut').checked)};
+$('mcl').onclick=()=>$('msgd').close();
+$('mcp').onclick=async()=>{const t=$('mtxt').value;let ok=false;try{await navigator.clipboard.writeText(t);ok=true}catch(e){}
+  if(!ok){$('mtxt').select();try{ok=document.execCommand('copy')}catch(e){}}
+  // il riquadro sta sopra a tutto: l'esito si vede sul pulsante
+  const b=$('mcp');b.textContent=ok?'✓ Copiato: incollalo con Ctrl+V':'Seleziona il testo e premi Ctrl+C';clearTimeout(b.t);b.t=setTimeout(()=>b.textContent='📋 Copia messaggio',3000)};
 
 // Origine dei dati: nell'app la cartella di CONTROLLO_SISTEM, nel browser un file scelto a mano
 async function aggiorna(forza){if(forza)ST.mtime=0;const ch=await leggiDati();
