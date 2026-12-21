@@ -87,7 +87,7 @@
     const dopo = mcf ? s.slice(mcf.index + mcf[0].length) : s;
     const mt = reTit.exec(dopo) || reTit.exec(s.replace(/^.*?(?=propriet|nuda|usufrutt|compropr|enfiteu|livell|diritto)/i, ''));
     if (mt) { o.titolo = mt[1].replace(/\s+/g, ' ').trim(); o.quota = (mt[2] || '').replace(/\s/g, ''); }
-    if (!o.quota) { const mq = /(\d+\s*\/\s*\d+)\s*$/.exec(s); if (mq) o.quota = mq[1].replace(/\s/g, ''); }
+    if (!o.quota) { const mq = /(?<![\d\/.\-])(\d+\s*\/\s*\d+)\s*$/.exec(s); if (mq) o.quota = mq[1].replace(/\s/g, ''); }
     // Nome: quello che sta prima di nato/sede/CF/diritto
     const fine = [/\s+nat[oa]\s+a\s+/i, /\s+con\s+sede\s+/i, /\s*[-–,]?\s*c\.?\s?f\.?\s*:?\s*/i, /\s*[-–,]?\s*cod(?:ice)?\.?\s*fisc/i, C.reCF, /\s+(?:propriet|nuda\s+propr|usufrutt|compropr|enfiteu|livell)/i]
       .map(r => { const x = r.exec(s); return x ? x.index : -1; }).filter(i => i > 0);
@@ -105,7 +105,9 @@
     else if (/\n/.test(t)) {
       seg = [];
       t.split('\n').map(x => x.trim()).filter(Boolean).forEach(r => {
-        if (!seg.length || !inizioRiga.test(r)) seg.push(r); else seg[seg.length - 1] += ' ' + r;
+        // una riga che comincia con il codice fiscale continua la persona sopra, se quella non ne ha ancora uno
+        const cfPrima = new RegExp('^(?:' + C.reCF.source + ')', 'i').test(r) && seg.length && !C.reCF.test(seg[seg.length - 1]);
+        if (!seg.length || !(inizioRiga.test(r) || cfPrima)) seg.push(r); else seg[seg.length - 1] += ' ' + r;
       });
     } else seg = [t];
     const out = [];
@@ -175,7 +177,12 @@
     // «Ditta» può essere il numero di ditta o il nome degli intestatari: si decide dal contenuto
     if (M.intest != null && M.nditta == null) {
       const vals = righe.slice(mp.riga + 1).map(r => str(r[M.intest])).filter(Boolean);
-      if (vals.length && vals.filter(v => /^\d{1,4}$/.test(v)).length / vals.length > 0.8) { M.nditta = M.intest; delete M.intest; }
+      if (vals.length && vals.filter(v => /^\d{1,4}$/.test(v)).length / vals.length > 0.8) {
+        M.nditta = M.intest; delete M.intest;
+        // la colonna degli intestatari può essere un'altra («Ditta» | … | «Intestatari»)
+        const j = (righe[mp.riga] || []).findIndex((h, k) => k !== M.nditta && C.CAMPI.intest.some(s => { const nh = U.norm(h); return nh === s || nh.startsWith(s + ' ') || (s.length > 3 && nh.startsWith(s)); }));
+        if (j >= 0 && !Object.values(M).includes(j)) M.intest = j;
+      }
     }
     const part = new Map(), ditteN = new Map(), ownersOf = new Map();
     // Formato a blocchi (riepilogo delle visure): il numero di ditta solo sulla prima riga del blocco, gli intestatari

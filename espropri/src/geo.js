@@ -44,6 +44,19 @@
   G.intersezione = (a, b) => (vuoto(a) || vuoto(b) ? [] : sicuro((x, y) => PC().intersection(x, y), [a, b], () => []));
   G.differenza = (a, ...b) => { b = b.filter(m => !vuoto(m)); if (vuoto(a)) return []; if (!b.length) return a; return sicuro((x, ...y) => PC().difference(x, ...y), [a, ...b], () => a); };
 
+  // Anelli → multipoligono con la regola pari/dispari (contorni dei tratteggi: un anello dentro un altro è un buco)
+  G.pariDispari = R => { const L = R.map(r => [[r]]); return L.length === 1 ? L[0] : sicuro((...X) => PC().xor(...X), L, () => L.flat().map(P => P)); };
+  // Distanza di un punto dal contorno di un anello
+  G.distAnello = (x, y, r) => {
+    let d = Infinity;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const ax = r[j][0], ay = r[j][1], dx = r[i][0] - ax, dy = r[i][1] - ay, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
+      d = Math.min(d, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+    }
+    return d;
+  };
+
   // Poligono con buchi → poligoni senza buchi con la stessa area complessiva: si taglia in verticale sul centro di un
   // buco e si ripete sulle due metà (serve ai formati che hanno solo contorni chiusi, come il DXF per il CAD)
   G.senzaBuchi = (P, prof = 0) => {
@@ -72,7 +85,9 @@
   // ---- Ricostruzione dei poligoni da linee sciolte (confini catastali disegnati come LINE o polilinee aperte) ----
   // Le estremità vicine meno di tol vengono unite, i tratti spezzati dove un'estremità cade sopra un altro tratto,
   // poi si percorrono le facce del grafo planare tenendo sempre la faccia a sinistra.
-  G.poligonizza = function (linee, tol = 0.01) {
+  // spazio: le estremità rimaste libere si collegano al tratto più vicino se distano meno di questo (linee che non arrivano
+  // del tutto al confine: capita spesso nei disegni catastali vettorializzati)
+  G.poligonizza = function (linee, tol = 0.01, spazio = 0) {
     const P = [], key = new Map(), cella = tol * 4;
     const vid = (x, y) => {
       const gx = Math.round(x / cella), gy = Math.round(y / cella);
@@ -98,6 +113,32 @@
         if (t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9) nuoviP.push([A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1])]);
       } });
       nuoviP.forEach(q => vid(q[0], q[1]));
+    }
+    // Estremità libere vicine a un altro tratto (entro «spazio»): si aggiunge il tratto che le collega
+    if (spazio > tol && seg.length) {
+      const grado = new Map(); seg.forEach(([a, b]) => { grado.set(a, (grado.get(a) || 0) + 1); grado.set(b, (grado.get(b) || 0) + 1); });
+      const liberi = [...grado].filter(([, n]) => n === 1).map(([v]) => v);
+      if (liberi.length) {
+        const gz = Math.max(spazio * 4, 1), cel = new Map();
+        seg.forEach((sg, k) => { const A = P[sg[0]], B = P[sg[1]]; for (let gx = Math.floor((Math.min(A[0], B[0]) - spazio) / gz); gx <= Math.floor((Math.max(A[0], B[0]) + spazio) / gz); gx++) for (let gy = Math.floor((Math.min(A[1], B[1]) - spazio) / gz); gy <= Math.floor((Math.max(A[1], B[1]) + spazio) / gz); gy++) { const kk = gx + ',' + gy; (cel.get(kk) || cel.set(kk, []).get(kk)).push(k); } });
+        const extra = [];
+        liberi.forEach(v => {
+          const V = P[v], L = cel.get(Math.floor(V[0] / gz) + ',' + Math.floor(V[1] / gz)) || [];
+          let best = null;
+          L.forEach(k => {
+            const [a, b] = seg[k]; if (a === v || b === v) return;
+            const A = P[a], B = P[b], dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+            const t = L2 ? Math.max(0, Math.min(1, ((V[0] - A[0]) * dx + (V[1] - A[1]) * dy) / L2)) : 0;
+            // vicino a un'estremità libera: ci si aggancia all'estremità
+            let q = [A[0] + t * dx, A[1] + t * dy];
+            if (t < 0.02 || Math.hypot(q[0] - A[0], q[1] - A[1]) < spazio / 2) q = A; else if (t > 0.98 || Math.hypot(q[0] - B[0], q[1] - B[1]) < spazio / 2) q = B;
+            const d = Math.hypot(q[0] - V[0], q[1] - V[1]);
+            if (d > tol && d <= spazio && (!best || d < best.d)) best = { d, q };
+          });
+          if (best) extra.push([v, best.q]);
+        });
+        extra.forEach(([v, q]) => { const w = vid(q[0], q[1]); if (w !== v) seg.push([v, w]); });
+      }
     }
     // Spezza i tratti nei vertici che ci cadono sopra (giunzioni a T e incroci appena aggiunti)
     const grid = new Map(), gs = Math.max(1, (() => { const b = G.bboxPts(P); return Math.max(b[2] - b[0], b[3] - b[1]) / 200; })());

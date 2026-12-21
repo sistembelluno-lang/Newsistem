@@ -79,7 +79,15 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
-3. **Importa Excel/CSV delle ditte** (visure): una riga per particella con foglio, mappale («1706 ex 1367» = mappale
+   **Novità 1.20**: lettura DXF più fedele: tratteggi (HATCH, con i buchi), spline ed ellissi, archi grandi precisi
+   al centimetro, oggetti specchiati in CAD, blocchi dentro blocchi e MINSERT, layer spenti o congelati e spazio carta
+   esclusi, unità del disegno proposte da sole (mm/cm/m), linee di confine che non arrivano al bordo collegate (fino a
+   20 cm), aree d'intervento disegnate con LINE ricostruite, numeri appena fuori dalla particella assegnati, quote
+   altimetriche dello sfondo non scambiate per mappali. Elenco ditte anche da **LibreOffice (.ods)**, **tabelle Word
+   (.docx)** e **PDF con testo**; celle unite di Excel lette. Nuovo **Preventivo spese pratica** (menu in alto e
+   pagina iniziale): procedura, passaggi con gli articoli del D.P.R. 327/2001, comunicazioni e notifiche, pubblicazioni,
+   imposte, ore e costo di massima, stampa ed Excel; slegato dalle pratiche.
+3. **Importa Excel/CSV/ODS/Word/PDF delle ditte** (visure): una riga per particella con foglio, mappale («1706 ex 1367» = mappale
    derivato da frazionamento), qualità («PRATO», «BOSCO ARB»…), classe, superficie (mq o ha/are/ca), redditi,
    intestatari in colonne separate o tutti in una cella come nelle visure. **La ditta è formata dalle particelle con gli
    stessi intestatari e le stesse quote** (ROSSI 500/1000 + VERDI 500/1000 è una ditta; ROSSI 100/1000 + VERDI

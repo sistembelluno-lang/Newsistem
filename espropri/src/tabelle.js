@@ -103,15 +103,122 @@
           while (r.length < i) r.push('');
           r[i] = val;
         });
+        const nr = /<row\b[^>]*\br="(\d+)"/.exec(m); if (nr) { while (righe.length < +nr[1] - 1) righe.push([]); }
         righe.push(r);
       });
+      // Celle unite (es. numero di ditta o foglio scritto una volta per più righe): il valore vale per tutta l'unione
+      xml.replace(/<mergeCell\b[^>]*ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, (m, c0, r0, c1, r1) => riempiUnione(righe, +r0 - 1, colIdx(c0), +r1 - 1, colIdx(c1)));
       fogli.push({ nome: sh.nome, righe: righe.filter(r => r.some(x => String(x).trim())) });
     }
     return { fogli };
   };
 
+  // Le unioni verticali ripetono il valore nelle righe sotto; quelle solo orizzontali (titoli) restano nella prima cella
+  function riempiUnione(righe, r0, c0, r1, c1) {
+    if (r1 <= r0) return;
+    const v = (righe[r0] || [])[c0]; if (v == null || v === '') return;
+    for (let r = r0; r <= r1; r++) { const R = righe[r] = righe[r] || []; while (R.length <= c0) R.push(''); if (R[c0] === '' || R[c0] == null) R[c0] = v; }
+    void c1;
+  }
+
+  // ---- ODS (LibreOffice Calc) ----
+  T.ods = async function (buf) {
+    const z = await unzip(buf), xml = await z.testo('content.xml');
+    if (!xml) throw new Error('Il file non è un foglio .ods valido');
+    const fogli = [];
+    xml.replace(/<table:table\b([^>]*)>([\s\S]*?)<\/table:table>/g, (m, at, corpo) => {
+      const nome = ent((/table:name="([^"]*)"/.exec(at) || [])[1] || 'Foglio'), righe = [], unioni = [];
+      corpo.replace(/<table:table-row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:table-row>)/g, (mr, ra, rx) => {
+        const r = [];
+        (rx || '').replace(/<table:(?:covered-)?table-cell\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:(?:covered-)?table-cell>)/g, (mc, ca, cx) => {
+          const tipo = (/office:value-type="(\w+)"/.exec(ca) || [])[1], vv = /office:value="([^"]*)"/.exec(ca), dv = /office:date-value="([^"]*)"/.exec(ca);
+          let val = tipo === 'float' || tipo === 'percentage' || tipo === 'currency' ? (vv ? +vv[1] : '') : dv ? dv[1].slice(0, 10).split('-').reverse().join('/') : '';
+          if (val === '' && cx) { const P = []; cx.replace(/<text:p\b[^>]*?(?:\/>|>([\s\S]*?)<\/text:p>)/g, (mp, t) => { P.push(ent((t || '').replace(/<text:s\b[^>]*\/>/g, ' ').replace(/<text:line-break\/>/g, '\n').replace(/<[^>]+>/g, ''))); }); val = P.join('\n'); }
+          const ns = +((/table:number-rows-spanned="(\d+)"/.exec(ca) || [])[1] || 1); if (ns > 1) unioni.push([righe.length, r.length, ns]);
+          const n = Math.min(+((/table:number-columns-repeated="(\d+)"/.exec(ca) || [])[1] || 1), val === '' ? 64 : 1024);
+          for (let k = 0; k < n; k++) r.push(val);
+        });
+        while (r.length && r[r.length - 1] === '') r.pop();
+        const n = Math.min(+((/table:number-rows-repeated="(\d+)"/.exec(ra) || [])[1] || 1), r.length ? 1000 : 1);
+        for (let k = 0; k < n; k++) righe.push(r.slice());
+      });
+      unioni.forEach(([r0, c0, n]) => riempiUnione(righe, r0, c0, r0 + n - 1, c0));
+      fogli.push({ nome, righe: righe.filter(r => r.some(x => String(x).trim())) });
+    });
+    return { fogli };
+  };
+
+  // ---- Tabelle dentro un documento Word (.docx): ogni tabella è un foglio ----
+  T.docx = async function (buf) {
+    const z = await unzip(buf), xml = await z.testo('word/document.xml');
+    if (!xml) throw new Error('Il file non è un documento Word .docx valido');
+    const fogli = [];
+    // le tabelle annidate si leggono come testo della cella che le contiene
+    const tabelle = []; let liv = 0, ini = -1; const re = /<w:tbl>|<w:tbl\s[^>]*>|<\/w:tbl>/g; let mm;
+    while ((mm = re.exec(xml))) { if (mm[0][1] !== '/') { if (liv++ === 0) ini = mm.index; } else if (--liv === 0) tabelle.push(xml.slice(ini, re.lastIndex)); }
+    tabelle.forEach((tb, nt) => {
+      const righe = [];
+      tb.replace(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g, (m, rx) => {
+        const r = [];
+        rx.replace(/<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g, (mc, cx) => {
+          const P = []; cx.replace(/<w:p\b[^>]*?(?:\/>|>([\s\S]*?)<\/w:p>)/g, (mp, px) => { let t = ''; (px || '').replace(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g, (x, tt) => { t += tt != null ? ent(tt) : x === '<w:tab/>' ? ' ' : '\n'; }); P.push(t); });
+          let v = P.join('\n').replace(/\n+$/, '').trim();
+          // unione verticale: la cella continua quella sopra
+          if (/<w:vMerge\s*\/>|<w:vMerge\s+w:val="continue"/.test(cx) && !v) v = righe.length ? (righe[righe.length - 1][r.length] ?? '') : '';
+          const span = +((/<w:gridSpan\s+w:val="(\d+)"/.exec(cx) || [])[1] || 1);
+          r.push(v); for (let k = 1; k < span; k++) r.push('');
+        });
+        righe.push(r);
+      });
+      if (righe.length) fogli.push({ nome: 'Tabella ' + (nt + 1), righe: righe.filter(r => r.some(x => String(x).trim())) });
+    });
+    if (!fogli.length) throw new Error('Nel documento Word non ci sono tabelle');
+    return { fogli };
+  };
+
+  // ---- Tabelle da un PDF con testo (elenchi ditte, piani particellari esportati da Excel o Word) ----
+  // pagine: [[{x, y, w, h, t}…]…] in coordinate della pagina (y verso l'alto, come pdf.js). Le righe si formano per y,
+  // le colonne si prendono dalla riga d'intestazione; le righe senza foglio/mappale/ditta sotto a una riga di dati
+  // sono la continuazione delle sue celle (intestatari su più righe) e vi si aggiungono a capo.
+  T.pdfTabella = function (pagine, campi) {
+    const tutte = [];
+    pagine.forEach(items => {
+      const I = items.filter(o => String(o.t).trim()).map(o => ({ ...o, t: String(o.t).replace(/\s+/g, ' ') })).sort((a, b) => b.y - a.y || a.x - b.x);
+      const righe = [];
+      I.forEach(o => { const r = righe.find(q => Math.abs(q.y - o.y) <= Math.max(1.5, Math.min(q.h, o.h || q.h) * 0.45)); if (r) r.it.push(o); else righe.push({ y: o.y, h: o.h || 8, it: [o] }); });
+      righe.forEach(r => {
+        r.it.sort((a, b) => a.x - b.x);
+        // celle: pezzi di testo separati da più di uno spazio largo
+        const celle = [];
+        r.it.forEach(o => { const c = celle[celle.length - 1], gap = c ? o.x - (c.x1) : Infinity; if (c && gap < Math.max(2.5, (o.h || 8) * 0.9)) { c.t += (gap > (o.h || 8) * 0.15 ? ' ' : '') + o.t; c.x1 = o.x + (o.w || 0); } else celle.push({ x0: o.x, x1: o.x + (o.w || 0), t: o.t }); });
+        tutte.push({ celle, h: r.h });
+      });
+    });
+    if (!tutte.length) return { fogli: [{ nome: 'PDF', righe: [] }] };
+    // intestazione: la riga con più celle riconosciute
+    const grezze = tutte.map(r => r.celle.map(c => c.t));
+    const mp = T.mappa(grezze, campi || {});
+    const testa = tutte[mp.riga], col = testa.celle.map(c => (c.x0 + c.x1) / 2);
+    const limiti = col.map((x, k) => (k ? (testa.celle[k - 1].x1 + testa.celle[k].x0) / 2 : -Infinity));
+    const indice = c => { let k = 0; for (let j = 0; j < limiti.length; j++) if (c.x0 >= limiti[j] - 2 || (c.x0 + c.x1) / 2 >= limiti[j]) k = j; return k; };
+    const chiavi = ['map', 'fg', 'nditta'].map(k => mp.map[k]).filter(k => k != null);
+    const righe = tutte.map((r, i) => { if (i === mp.riga) return testa.celle.map(c => c.t); const R = col.map(() => ''); r.celle.forEach(c => { const k = indice(c); R[k] = R[k] ? R[k] + ' ' + c.t : c.t; }); return R; });
+    const out = [];
+    righe.forEach((R, i) => {
+      if (i < mp.riga) { out.push(R); return; }
+      const prec = out[out.length - 1];
+      // ripetizione dell'intestazione a ogni pagina
+      if (i > mp.riga && R.join('|') === righe[mp.riga].join('|')) return;
+      if (i > mp.riga + 1 && chiavi.length && chiavi.every(k => !R[k]) && prec && R.some(Boolean)) { R.forEach((v, k) => { if (v) prec[k] = prec[k] ? prec[k] + '\n' + v : v; }); return; }
+      out.push(R);
+    });
+    return { fogli: [{ nome: 'PDF', righe: out }] };
+  };
+
   T.leggi = async function (nome, buf) {
     if (/\.xlsx$/i.test(nome)) return T.xlsx(buf);
+    if (/\.ods$/i.test(nome)) return T.ods(buf);
+    if (/\.docx$/i.test(nome)) return T.docx(buf);
     if (/\.xls$/i.test(nome)) throw new Error('Il vecchio formato .xls non è supportato: in Excel usa «Salva con nome» → .xlsx oppure CSV');
     let txt;
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1252').decode(buf); }

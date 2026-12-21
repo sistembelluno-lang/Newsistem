@@ -28,6 +28,9 @@
     return 'sfondo';
   };
 
+  // Ruolo proposto per un layer del disegno: i layer spenti o congelati in CAD non si usano
+  A.ruoloLayer = (dxf, nome) => (dxf && dxf.layers && dxf.layers[nome] && dxf.layers[nome].spento ? 'ignora' : A.ruoloAuto(nome));
+
   // Etichetta di particella → {fg, map, sub}. opt.fgMap: «1/100» si legge foglio 1 mappale 100.
   A.etichetta = (t, opt = {}) => {
     const s = String(t || '').trim().replace(/\s+/g, ' ');
@@ -54,13 +57,21 @@
   A.importaDxf = function (dxf, opt) {
     // il foglio delle particelle senza foglio nell'etichetta: dalla scritta «FOGLIO n» più vicina
     if (!opt.fgDa) { const F = A.scritteFoglio(dxf.testi); if (F.length) opt = { ...opt, fgDa: (x, y) => F.reduce((b, f) => (Math.hypot(f.x - x, f.y - y) < Math.hypot(b.x - x, b.y - y) ? f : b)).fg }; }
-    opt = Object.assign({ sottrai: true, scheggia: 0.5, poligonizza: true, tol: 0.01 }, opt || {});
-    const ruolo = l => (opt.ruoli && opt.ruoli[l]) || A.ruoloAuto(l);
+    opt = Object.assign({ sottrai: true, scheggia: 0.5, poligonizza: true, tol: 0.01, spazio: 0.2 }, opt || {});
+    const ruolo = l => (opt.ruoli && opt.ruoli[l]) || A.ruoloLayer(dxf, l);
     const avvisi = [];
-    const chiusi = { part: [], espr: [], servop: [], serv: [], occ: [] }, aperte = [], sfondo = [], chiusePart = [];
+    const chiusi = { part: [], espr: [], servop: [], serv: [], occ: [] }, aperte = [], sfondo = [], chiusePart = [], aperteAree = { espr: [], servop: [], serv: [], occ: [] };
     dxf.poli.forEach(p => {
       const r = ruolo(p.layer);
       if (r === 'ignora' || r === 'testi') return;
+      // Tratteggio: tutti i contorni insieme, quelli interni sono buchi (pari e dispari)
+      if (p.anelli) {
+        if (r === 'sfondo') { p.anelli.forEach(a => sfondo.push({ layer: p.layer, pts: a, chiusa: true })); return; }
+        const R = p.anelli.map(a => G.pulisci(a)).filter(Boolean);
+        const M = R.length === 1 ? [[R[0]]] : G.pariDispari(R);
+        M.forEach(P => { if (r === 'part') chiusePart.push({ layer: p.layer, pts: P[0], chiusa: true, buchi: P.slice(1) }); else chiusi[r].push({ layer: p.layer, poly: P }); });
+        return;
+      }
       if (r === 'sfondo') { sfondo.push({ layer: p.layer, pts: p.pts, chiusa: p.chiusa }); return; }
       if (r === 'part' && !p.chiusa) {
         // Polilinea aperta ma con estremi coincidenti: è chiusa di fatto
@@ -72,20 +83,35 @@
       const q = p.chiusa || Math.hypot(p.pts[0][0] - p.pts[p.pts.length - 1][0], p.pts[0][1] - p.pts[p.pts.length - 1][1]) <= opt.tol ? G.pulisci(p.pts) : null;
       if (q && r === 'part') chiusePart.push({ layer: p.layer, pts: q, chiusa: true });
       else if (q) chiusi[r].push({ layer: p.layer, poly: [q] });
-      else if (r !== 'part') { sfondo.push({ layer: p.layer, pts: p.pts, chiusa: false }); avvisi.push(`Layer «${p.layer}»: una linea non chiusa è stata disegnata ma non conteggiata`); }
+      else if (r !== 'part') aperteAree[r].push(p);
+    });
+    // Aree d'intervento disegnate a tratti (LINE, polilinee aperte o con un piccolo spazio prima della chiusura):
+    // si ricostruiscono i contorni; quello che resta aperto si disegna ma non si conta
+    A.TIPI.forEach(r => {
+      const L = aperteAree[r]; if (!L.length) return;
+      const facce = G.poligonizza(L, opt.tol, opt.spazio);
+      facce.forEach(P => chiusi[r].push({ layer: L[0].layer, poly: P }));
+      const usate = new Set(); facce.forEach(P => P.forEach(a => a.forEach(v => usate.add(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100)))));
+      const rimaste = L.filter(p => !p.pts.every(v => usate.has(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100))));
+      rimaste.forEach(p => sfondo.push({ layer: p.layer, pts: p.pts, chiusa: false }));
+      if (facce.length) avvisi.push(`Layer «${L[0].layer}»: ${facce.length} ${facce.length === 1 ? 'area ricostruita' : 'aree ricostruite'} da linee non chiuse`);
+      if (rimaste.length) avvisi.push(`Layer «${L[0].layer}»: ${rimaste.length} ${rimaste.length === 1 ? 'linea non chiusa disegnata' : 'linee non chiuse disegnate'} ma non conteggiate`);
     });
     // Confini catastali disegnati a tratti: si ricostruiscono i poligoni
     // Se ci sono linee sciolte anche i contorni chiusi entrano nel grafo: le linee che vi si appoggiano chiudono le particelle vicine
-    if (!(opt.poligonizza && aperte.length)) chiusePart.forEach(c => chiusi.part.push({ layer: c.layer, poly: [c.pts] }));
+    if (!(opt.poligonizza && aperte.length)) chiusePart.forEach(c => chiusi.part.push({ layer: c.layer, poly: [c.pts, ...(c.buchi || [])] }));
     if (opt.poligonizza && aperte.length) {
-      const facce = G.poligonizza(aperte.concat(chiusePart), opt.tol);
+      const facce = G.poligonizza(aperte.concat(chiusePart), opt.tol, opt.spazio);
       facce.forEach(P => chiusi.part.push({ layer: aperte[0].layer, poly: P }));
       if (facce.length) avvisi.push(`${facce.length} particelle ricostruite da linee sciolte`);
     }
 
     // Testi: a ogni testo il poligono più piccolo che lo contiene, per ciascun gruppo
     // (le scritte «FOGLIO n» danno il foglio, non sono numeri di particella)
-    const testi = dxf.testi.filter(t => ruolo(t.layer) !== 'ignora' && !A.scritteFoglio([t]).length);
+    // (si usa il centro della scritta, non il punto d'inserimento: un numero allineato a sinistra o in basso può avere il
+    // punto d'inserimento fuori dalla sua particella)
+    const testi = dxf.testi.filter(t => ruolo(t.layer) !== 'ignora' && !A.scritteFoglio([t]).length)
+      .map(t => (t.cx != null ? { ...t, x: t.cx, y: t.cy, x0: t.x, y0: t.y } : t));
     const assegna = (polys, filtro) => {
       polys.forEach(p => { p.b = G.bboxPts(p.poly[0]); p.a = G.areaPoly(p.poly); p.testi = []; });
       testi.forEach(t => {
@@ -96,13 +122,30 @@
       });
     };
     const leggi = (p, pref) => {
-      const L = p.testi.slice().sort((a, b) => (b.layer === pref) - (a.layer === pref) || b.h - a.h);
+      // prima le scritte del layer stesso, poi quelle dei layer dei numeri e delle particelle, per ultime quelle dello
+      // sfondo (quote altimetriche, numeri civici…); a parità, la più alta
+      const rango = t => (t.layer === pref ? 0 : ['part', 'testi'].includes(ruolo(t.layer)) ? 1 : ruolo(t.layer) === 'sfondo' ? 3 : 2);
+      const L = p.testi.slice().sort((a, b) => rango(a) - rango(b) || b.h - a.h);
       for (const t of L) { const e = A.etichetta(t.t, opt); if (e) return { ...e, fg: e.fg || (opt.fgDa && opt.fgDa(t.x, t.y)) || opt.fg || '', testo: t.t }; }
       return null;
     };
 
     // Particelle catastali
     assegna(chiusi.part, t => ['part', 'testi', 'sfondo'].includes(ruolo(t.layer)));
+    // Numeri scritti appena fuori dal contorno (particelle strette, scritta a cavallo del confine): vanno alla particella
+    // senza numero più vicina, se distano dal suo confine meno di due altezze della scritta
+    {
+      const dentro = new Set(); chiusi.part.forEach(p => p.testi.forEach(t => dentro.add(t)));
+      const senza = chiusi.part.filter(p => p.poly.length <= 3 && !p.testi.some(t => A.etichetta(t.t, opt)));
+      const coppie = [];
+      testi.filter(t => !dentro.has(t) && ['part', 'testi'].includes(ruolo(t.layer)) && A.etichetta(t.t, opt)).forEach(t => {
+        const lim = Math.max(2 * (t.h || 0), 0.5);
+        senza.forEach(p => { if (t.x < p.b[0] - lim || t.x > p.b[2] + lim || t.y < p.b[1] - lim || t.y > p.b[3] + lim) return; const d = G.distAnello(t.x, t.y, p.poly[0]); if (d <= lim) coppie.push({ t, p, d }); });
+      });
+      const usatoT = new Set(), usatoP = new Set();
+      coppie.sort((a, b) => a.d - b.d).forEach(c => { if (usatoT.has(c.t) || usatoP.has(c.p)) return; usatoT.add(c.t); usatoP.add(c.p); c.p.testi.push(c.t); });
+      if (usatoP.size) avvisi.push(`${usatoP.size} ${usatoP.size === 1 ? 'numero scritto' : 'numeri scritti'} appena fuori dalla particella: ${usatoP.size === 1 ? 'assegnato' : 'assegnati'} alla particella vicina senza numero (verifica)`);
+    }
     const part = chiusi.part.map(p => {
       // Un poligono con dentro tre o più buchi è lo «sfondo» tra le particelle (la zona fuori dai confini), non una particella
       const e = p.poly.length > 3 ? null : leggi(p, p.layer);

@@ -268,6 +268,16 @@ main>h2:first-child,main>.row:first-child h2{font-size:21px;font-weight:800;lett
 .gc textarea{resize:vertical;min-height:44px}
 .gal-fm{display:flex;gap:6px}.gal-fm[hidden]{display:none}.gal-fm input{min-width:0}
 .ban.ok-ban{border-color:var(--ok);background:rgba(19,128,79,.08)}
+/* Preventivo spese pratica */
+.pv h3{margin:16px 0 8px}
+.pv-proc{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}
+.pv-p{display:flex!important;flex-direction:column!important;gap:3px;padding:10px 12px;border:1px solid var(--bd);border-radius:12px;background:var(--card);cursor:pointer;color:var(--tx)!important}
+.pv-p input{display:none}.pv-p small{color:var(--mu);font-size:11.5px;line-height:1.3}.pv-p .tag{align-self:flex-start}
+.pv-p.on{border-color:var(--ac);box-shadow:0 0 0 3px rgba(36,87,214,.16);background:rgba(36,87,214,.05)}
+.pv-t{width:100%;table-layout:fixed}.pv-t th:nth-child(1){width:40px}.pv-t td:first-child input{width:auto;margin:2px 0 0}.pv-t th:nth-child(3){width:104px}.pv-t th:nth-child(4){width:72px}.pv-t th:nth-child(5){width:80px}.pv-t th:nth-child(6){width:92px}.pv-t th:nth-child(7){width:100px}
+.pv-t td{vertical-align:top;white-space:normal!important;overflow-wrap:anywhere}.pv-t td input{max-width:100%}.pv-t td:nth-child(3){font-size:12px}.pv-t tr.pv-off td{opacity:.55}
+.pv-t tr.pv-g td{background:var(--hd);font-weight:700;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--mu)}
+.pv-r{max-width:640px}.pv-r td{white-space:normal}.pv-r tr.pv-tot td{font-weight:800;font-size:15px;border-top:2px solid var(--tx)}
 
 
 </style>
@@ -889,15 +899,122 @@ var ES = (typeof globalThis !== 'undefined' ? globalThis : window).ES = (typeof 
           while (r.length < i) r.push('');
           r[i] = val;
         });
+        const nr = /<row\b[^>]*\br="(\d+)"/.exec(m); if (nr) { while (righe.length < +nr[1] - 1) righe.push([]); }
         righe.push(r);
       });
+      // Celle unite (es. numero di ditta o foglio scritto una volta per più righe): il valore vale per tutta l'unione
+      xml.replace(/<mergeCell\b[^>]*ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g, (m, c0, r0, c1, r1) => riempiUnione(righe, +r0 - 1, colIdx(c0), +r1 - 1, colIdx(c1)));
       fogli.push({ nome: sh.nome, righe: righe.filter(r => r.some(x => String(x).trim())) });
     }
     return { fogli };
   };
 
+  // Le unioni verticali ripetono il valore nelle righe sotto; quelle solo orizzontali (titoli) restano nella prima cella
+  function riempiUnione(righe, r0, c0, r1, c1) {
+    if (r1 <= r0) return;
+    const v = (righe[r0] || [])[c0]; if (v == null || v === '') return;
+    for (let r = r0; r <= r1; r++) { const R = righe[r] = righe[r] || []; while (R.length <= c0) R.push(''); if (R[c0] === '' || R[c0] == null) R[c0] = v; }
+    void c1;
+  }
+
+  // ---- ODS (LibreOffice Calc) ----
+  T.ods = async function (buf) {
+    const z = await unzip(buf), xml = await z.testo('content.xml');
+    if (!xml) throw new Error('Il file non è un foglio .ods valido');
+    const fogli = [];
+    xml.replace(/<table:table\b([^>]*)>([\s\S]*?)<\/table:table>/g, (m, at, corpo) => {
+      const nome = ent((/table:name="([^"]*)"/.exec(at) || [])[1] || 'Foglio'), righe = [], unioni = [];
+      corpo.replace(/<table:table-row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:table-row>)/g, (mr, ra, rx) => {
+        const r = [];
+        (rx || '').replace(/<table:(?:covered-)?table-cell\b([^>]*?)(?:\/>|>([\s\S]*?)<\/table:(?:covered-)?table-cell>)/g, (mc, ca, cx) => {
+          const tipo = (/office:value-type="(\w+)"/.exec(ca) || [])[1], vv = /office:value="([^"]*)"/.exec(ca), dv = /office:date-value="([^"]*)"/.exec(ca);
+          let val = tipo === 'float' || tipo === 'percentage' || tipo === 'currency' ? (vv ? +vv[1] : '') : dv ? dv[1].slice(0, 10).split('-').reverse().join('/') : '';
+          if (val === '' && cx) { const P = []; cx.replace(/<text:p\b[^>]*?(?:\/>|>([\s\S]*?)<\/text:p>)/g, (mp, t) => { P.push(ent((t || '').replace(/<text:s\b[^>]*\/>/g, ' ').replace(/<text:line-break\/>/g, '\n').replace(/<[^>]+>/g, ''))); }); val = P.join('\n'); }
+          const ns = +((/table:number-rows-spanned="(\d+)"/.exec(ca) || [])[1] || 1); if (ns > 1) unioni.push([righe.length, r.length, ns]);
+          const n = Math.min(+((/table:number-columns-repeated="(\d+)"/.exec(ca) || [])[1] || 1), val === '' ? 64 : 1024);
+          for (let k = 0; k < n; k++) r.push(val);
+        });
+        while (r.length && r[r.length - 1] === '') r.pop();
+        const n = Math.min(+((/table:number-rows-repeated="(\d+)"/.exec(ra) || [])[1] || 1), r.length ? 1000 : 1);
+        for (let k = 0; k < n; k++) righe.push(r.slice());
+      });
+      unioni.forEach(([r0, c0, n]) => riempiUnione(righe, r0, c0, r0 + n - 1, c0));
+      fogli.push({ nome, righe: righe.filter(r => r.some(x => String(x).trim())) });
+    });
+    return { fogli };
+  };
+
+  // ---- Tabelle dentro un documento Word (.docx): ogni tabella è un foglio ----
+  T.docx = async function (buf) {
+    const z = await unzip(buf), xml = await z.testo('word/document.xml');
+    if (!xml) throw new Error('Il file non è un documento Word .docx valido');
+    const fogli = [];
+    // le tabelle annidate si leggono come testo della cella che le contiene
+    const tabelle = []; let liv = 0, ini = -1; const re = /<w:tbl>|<w:tbl\s[^>]*>|<\/w:tbl>/g; let mm;
+    while ((mm = re.exec(xml))) { if (mm[0][1] !== '/') { if (liv++ === 0) ini = mm.index; } else if (--liv === 0) tabelle.push(xml.slice(ini, re.lastIndex)); }
+    tabelle.forEach((tb, nt) => {
+      const righe = [];
+      tb.replace(/<w:tr\b[^>]*>([\s\S]*?)<\/w:tr>/g, (m, rx) => {
+        const r = [];
+        rx.replace(/<w:tc\b[^>]*>([\s\S]*?)<\/w:tc>/g, (mc, cx) => {
+          const P = []; cx.replace(/<w:p\b[^>]*?(?:\/>|>([\s\S]*?)<\/w:p>)/g, (mp, px) => { let t = ''; (px || '').replace(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>|<w:tab\/>|<w:br\/>/g, (x, tt) => { t += tt != null ? ent(tt) : x === '<w:tab/>' ? ' ' : '\n'; }); P.push(t); });
+          let v = P.join('\n').replace(/\n+$/, '').trim();
+          // unione verticale: la cella continua quella sopra
+          if (/<w:vMerge\s*\/>|<w:vMerge\s+w:val="continue"/.test(cx) && !v) v = righe.length ? (righe[righe.length - 1][r.length] ?? '') : '';
+          const span = +((/<w:gridSpan\s+w:val="(\d+)"/.exec(cx) || [])[1] || 1);
+          r.push(v); for (let k = 1; k < span; k++) r.push('');
+        });
+        righe.push(r);
+      });
+      if (righe.length) fogli.push({ nome: 'Tabella ' + (nt + 1), righe: righe.filter(r => r.some(x => String(x).trim())) });
+    });
+    if (!fogli.length) throw new Error('Nel documento Word non ci sono tabelle');
+    return { fogli };
+  };
+
+  // ---- Tabelle da un PDF con testo (elenchi ditte, piani particellari esportati da Excel o Word) ----
+  // pagine: [[{x, y, w, h, t}…]…] in coordinate della pagina (y verso l'alto, come pdf.js). Le righe si formano per y,
+  // le colonne si prendono dalla riga d'intestazione; le righe senza foglio/mappale/ditta sotto a una riga di dati
+  // sono la continuazione delle sue celle (intestatari su più righe) e vi si aggiungono a capo.
+  T.pdfTabella = function (pagine, campi) {
+    const tutte = [];
+    pagine.forEach(items => {
+      const I = items.filter(o => String(o.t).trim()).map(o => ({ ...o, t: String(o.t).replace(/\s+/g, ' ') })).sort((a, b) => b.y - a.y || a.x - b.x);
+      const righe = [];
+      I.forEach(o => { const r = righe.find(q => Math.abs(q.y - o.y) <= Math.max(1.5, Math.min(q.h, o.h || q.h) * 0.45)); if (r) r.it.push(o); else righe.push({ y: o.y, h: o.h || 8, it: [o] }); });
+      righe.forEach(r => {
+        r.it.sort((a, b) => a.x - b.x);
+        // celle: pezzi di testo separati da più di uno spazio largo
+        const celle = [];
+        r.it.forEach(o => { const c = celle[celle.length - 1], gap = c ? o.x - (c.x1) : Infinity; if (c && gap < Math.max(2.5, (o.h || 8) * 0.9)) { c.t += (gap > (o.h || 8) * 0.15 ? ' ' : '') + o.t; c.x1 = o.x + (o.w || 0); } else celle.push({ x0: o.x, x1: o.x + (o.w || 0), t: o.t }); });
+        tutte.push({ celle, h: r.h });
+      });
+    });
+    if (!tutte.length) return { fogli: [{ nome: 'PDF', righe: [] }] };
+    // intestazione: la riga con più celle riconosciute
+    const grezze = tutte.map(r => r.celle.map(c => c.t));
+    const mp = T.mappa(grezze, campi || {});
+    const testa = tutte[mp.riga], col = testa.celle.map(c => (c.x0 + c.x1) / 2);
+    const limiti = col.map((x, k) => (k ? (testa.celle[k - 1].x1 + testa.celle[k].x0) / 2 : -Infinity));
+    const indice = c => { let k = 0; for (let j = 0; j < limiti.length; j++) if (c.x0 >= limiti[j] - 2 || (c.x0 + c.x1) / 2 >= limiti[j]) k = j; return k; };
+    const chiavi = ['map', 'fg', 'nditta'].map(k => mp.map[k]).filter(k => k != null);
+    const righe = tutte.map((r, i) => { if (i === mp.riga) return testa.celle.map(c => c.t); const R = col.map(() => ''); r.celle.forEach(c => { const k = indice(c); R[k] = R[k] ? R[k] + ' ' + c.t : c.t; }); return R; });
+    const out = [];
+    righe.forEach((R, i) => {
+      if (i < mp.riga) { out.push(R); return; }
+      const prec = out[out.length - 1];
+      // ripetizione dell'intestazione a ogni pagina
+      if (i > mp.riga && R.join('|') === righe[mp.riga].join('|')) return;
+      if (i > mp.riga + 1 && chiavi.length && chiavi.every(k => !R[k]) && prec && R.some(Boolean)) { R.forEach((v, k) => { if (v) prec[k] = prec[k] ? prec[k] + '\n' + v : v; }); return; }
+      out.push(R);
+    });
+    return { fogli: [{ nome: 'PDF', righe: out }] };
+  };
+
   T.leggi = async function (nome, buf) {
     if (/\.xlsx$/i.test(nome)) return T.xlsx(buf);
+    if (/\.ods$/i.test(nome)) return T.ods(buf);
+    if (/\.docx$/i.test(nome)) return T.docx(buf);
     if (/\.xls$/i.test(nome)) throw new Error('Il vecchio formato .xls non è supportato: in Excel usa «Salva con nome» → .xlsx oppure CSV');
     let txt;
     try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1252').decode(buf); }
@@ -926,16 +1043,23 @@ var ES = (typeof globalThis !== 'undefined' ? globalThis : window).ES = (typeof 
 
 /* ---- dxf.js ---- */
 // Lettura dei file DXF (testo ASCII, qualsiasi versione AutoCAD R12–2018).
-// Entità lette: LWPOLYLINE, POLYLINE/VERTEX, LINE, ARC, CIRCLE, TEXT, MTEXT, INSERT con ATTRIB; anche dentro i blocchi inseriti.
-// Risultato: {layers:{nome:{n}}, poli:[{layer, pts:[[x,y]…], chiusa}], testi:[{layer, x, y, t, h, rot}], unita}
+// Entità lette: LWPOLYLINE, POLYLINE/VERTEX, LINE, ARC, CIRCLE, ELLIPSE, SPLINE, SOLID/TRACE/3DFACE, HATCH (contorni),
+// TEXT, MTEXT, INSERT/MINSERT con ATTRIB; anche dentro blocchi inseriti in altri blocchi, specchiati o ruotati.
+// Non si leggono: spazio carta, entità invisibili, layer spenti o congelati (segnati in layers[n].spento).
+// Risultato: {layers:{nome:{poli, chiuse, testi, colore, spento}}, poli:[{layer, pts:[[x,y]…], chiusa, anelli?}],
+//            testi:[{layer, x, y, cx, cy, t, h, rot}], unita}
+// I tratteggi danno una polilinea chiusa con «anelli» (tutti i contorni: quelli interni sono buchi).
+// cx, cy: centro stimato della scritta (serve a capire in quale particella cade, qualunque sia l'allineamento).
 (function (ES) {
   'use strict';
   const D = ES.dxf = {};
+  const RAD = Math.PI / 180;
 
-  // Gli archi (bulge delle polilinee, ARC, CIRCLE) diventano spezzate con passo massimo di 5°
+  // Archi e curve: passo scelto perché la corda non si stacchi dall'arco più di 1 cm (tra 0,25° e 5°)
+  const passoArco = r => Math.min(5 * RAD, Math.max(0.25 * RAD, 2 * Math.acos(Math.max(-1, 1 - 0.01 / Math.max(r, 1e-9)))));
   function arco(cx, cy, r, a0, a1, out) {
-    let da = a1 - a0; while (da <= 0) da += 2 * Math.PI;
-    const n = Math.max(2, Math.ceil(da / (Math.PI / 36)));
+    let da = a1 - a0; while (da <= 1e-12) da += 2 * Math.PI;
+    const n = Math.max(2, Math.ceil(da / passoArco(r)));
     for (let i = 1; i <= n; i++) { const a = a0 + da * i / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
   }
   // Segmento con bulge (tangente di 1/4 dell'angolo al centro; positivo = antiorario)
@@ -945,18 +1069,54 @@ var ES = (typeof globalThis !== 'undefined' ? globalThis : window).ES = (typeof 
     const th = 4 * Math.atan(b), d = (c / 2) / Math.tan(th / 2);
     const cx = (p0[0] + p1[0]) / 2 - d * dy / c, cy = (p0[1] + p1[1]) / 2 + d * dx / c;
     const r = Math.hypot(p0[0] - cx, p0[1] - cy), a0 = Math.atan2(p0[1] - cy, p0[0] - cx);
-    const n = Math.max(2, Math.ceil(Math.abs(th) / (Math.PI / 36)));
+    const n = Math.max(2, Math.ceil(Math.abs(th) / passoArco(r)));
     for (let i = 1; i < n; i++) { const a = a0 + th * i / n; out.push([cx + r * Math.cos(a), cy + r * Math.sin(a)]); }
     out.push(p1);
   }
+  // Vertici {x, y, b} con bulge → punti
+  function conBulge(V, chiusa) {
+    const pts = [];
+    V.forEach((p, k) => { if (k === 0) pts.push([p.x, p.y]); else bulgeTo([V[k - 1].x, V[k - 1].y], [p.x, p.y], V[k - 1].b, pts); });
+    if (chiusa && V.length >= 2 && V[V.length - 1].b) bulgeTo([V[V.length - 1].x, V[V.length - 1].y], [V[0].x, V[0].y], V[V.length - 1].b, pts);
+    return pts;
+  }
+  // Ellisse (centro, semiasse maggiore come vettore, rapporto, parametri in radianti); nz < 0: verso opposto
+  function ellisse(cx, cy, mx, my, k, t0, t1, nz, out, primo) {
+    const r = Math.hypot(mx, my), nx = -my * k * (nz < 0 ? -1 : 1), ny = mx * k * (nz < 0 ? -1 : 1);
+    let dt = t1 - t0; while (dt <= 1e-12) dt += 2 * Math.PI;
+    const n = Math.max(4, Math.ceil(dt / passoArco(r)));
+    for (let i = primo ? 0 : 1; i <= n; i++) { const t = t0 + dt * i / n; out.push([cx + mx * Math.cos(t) + nx * Math.sin(t), cy + my * Math.cos(t) + ny * Math.sin(t)]); }
+  }
+  // B-spline (anche razionale) campionata; senza punti di controllo si usano i punti di passaggio
+  function spline(grado, nodi, ctrl, pesi, fit, chiusa) {
+    const n = ctrl.length;
+    if (n < 2 || nodi.length < n + grado + 1) return fit.length >= 2 ? fit.slice() : ctrl.slice();
+    const p = Math.min(grado, n - 1), t0 = nodi[p], t1 = nodi[n];
+    const w = i => (pesi.length === n ? pesi[i] : 1);
+    const punto = t => {
+      let k = p; while (k < n - 1 && t >= nodi[k + 1]) k++;
+      const d = []; for (let j = 0; j <= p; j++) { const c = ctrl[k - p + j], ww = w(k - p + j); d.push([c[0] * ww, c[1] * ww, ww]); }
+      for (let r = 1; r <= p; r++) for (let j = p; j >= r; j--) {
+        const i = k - p + j, den = nodi[i + p - r + 1] - nodi[i], a = den ? (t - nodi[i]) / den : 0;
+        d[j] = [(1 - a) * d[j - 1][0] + a * d[j][0], (1 - a) * d[j - 1][1] + a * d[j][1], (1 - a) * d[j - 1][2] + a * d[j][2]];
+      }
+      return [d[p][0] / d[p][2], d[p][1] / d[p][2]];
+    };
+    let L = 0; for (let i = 1; i < n; i++) L += Math.hypot(ctrl[i][0] - ctrl[i - 1][0], ctrl[i][1] - ctrl[i - 1][1]);
+    const m = Math.min(2000, Math.max(n * 8, Math.ceil(L / 0.25), 16)), out = [];
+    for (let i = 0; i <= m; i++) out.push(punto(i === m ? t1 - (t1 - t0) * 1e-9 : t0 + (t1 - t0) * i / m));
+    out[out.length - 1] = chiusa ? out[0].slice() : (p >= 1 && nodi[n] === nodi[n + p] ? ctrl[n - 1].slice() : out[out.length - 1]);
+    return out;
+  }
 
-  // Testo MTEXT senza codici di formattazione ({\fArial;…}, \P a capo, \~ spazio)
+  // Testo senza codici di formattazione: MTEXT ({\fArial;…}, \P a capo, \~ spazio) e TEXT (%%u sottolineato, %%d grado…)
   D.pulisciMtext = s => String(s)
     .replace(/\\U\+([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
     .replace(/\\P/g, ' ').replace(/\\~/g, ' ')
     .replace(/\\[ACFHQTWfhqtwacp][^;\\{}]*;/g, '').replace(/\\[LlOoKk]/g, '')
     .replace(/\\S([^;]*)[\^#\/]([^;]*);/g, '$1/$2')
-    .replace(/[{}]/g, '').replace(/%%[cC]/g, 'Ø').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').replace(/\s+/g, ' ').trim();
+    .replace(/[{}]/g, '').replace(/%%[cC]/g, 'Ø').replace(/%%[dD]/g, '°').replace(/%%[pP]/g, '±').replace(/%%[uUoOkK]/g, '')
+    .replace(/%%(\d{3})/g, (m, c) => String.fromCharCode(+c)).replace(/%%%/g, '%').replace(/\s+/g, ' ').trim();
 
   D.decodifica = function (buf) {
     if (typeof buf === 'string') return buf;
@@ -964,28 +1124,99 @@ var ES = (typeof globalThis !== 'undefined' ? globalThis : window).ES = (typeof 
     try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch (e) { return new TextDecoder('windows-1252').decode(b); }
   };
 
+  // Trasformazioni affini [a, b, c, d, e, f]: x' = a·x + c·y + e, y' = b·x + d·y + f
+  const ID = [1, 0, 0, 1, 0, 0];
+  const per = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+  const app = (m, p) => [m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]];
+  const SPECCHIO = [-1, 0, 0, 1, 0, 0]; // sistema dell'oggetto con estrusione (0,0,-1): la X è rovesciata
+
   D.leggi = function (input) {
     const txt = D.decodifica(input);
     if (/^AutoCAD Binary DXF/.test(txt.slice(0, 22))) throw new Error('DXF binario non supportato: salvalo come DXF ASCII');
     const L = txt.split(/\r\n|\r|\n/);
     const cp = [];
     for (let i = 0; i + 1 < L.length; i += 2) cp.push([parseInt(L[i].trim(), 10), L[i + 1]]);
-    const out = { layers: {}, poli: [], testi: [], unita: 0, blocchi: {} };
+    const out = { layers: {}, poli: [], testi: [], unita: 0 };
+    const tabLayer = {}, blocchi = {};
     let i = 0;
     const seg = () => cp[i] && cp[i][0] === 0 ? cp[i][1].trim() : null;
 
-    // Legge le coppie di un'entità fino al prossimo codice 0
+    // Legge le coppie di un'entità fino al prossimo codice 0; POLYLINE si porta dietro i suoi VERTEX
     function entita() {
       const tipo = cp[i][1].trim(), g = []; i++;
       while (i < cp.length && cp[i][0] !== 0) { g.push(cp[i]); i++; }
-      return { tipo, g };
+      const e = { tipo, g };
+      if (tipo === 'POLYLINE') {
+        e.vert = [];
+        while (i < cp.length && seg() === 'VERTEX') e.vert.push(entita().g);
+        if (seg() === 'SEQEND') entita();
+      }
+      return e;
     }
     const val = (g, c, d) => { const x = g.find(p => p[0] === c); return x ? x[1] : d; };
-    const fl = (g, c, d = 0) => { const x = val(g, c); return x == null ? d : parseFloat(x); };
+    const fl = (g, c, d = 0) => { const x = val(g, c); if (x == null) return d; const v = parseFloat(x); return isFinite(v) ? v : d; };
 
-    function converti(e, dest, ctx) {
-      const g = e.g, layer = (val(g, 8, '0') || '0').trim();
-      const add = (pts, chiusa) => { if (pts.length >= 2) dest.poli.push({ layer, pts, chiusa }); };
+    // Contorni di un tratteggio: polilinee (con bulge) o lati (segmenti, archi, ellissi, spline)
+    function contorniHatch(g) {
+      let k = g.findIndex(p => p[0] === 91); if (k < 0) return [];
+      const np = parseInt(g[k][1], 10) || 0, anelli = []; k++;
+      const v = c => { while (k < g.length && g[k][0] !== c) k++; return k < g.length ? parseFloat(g[k++][1]) : 0; };
+      const prossimo = c => (k < g.length && g[k][0] === c ? parseFloat(g[k++][1]) : null);
+      for (let n = 0; n < np && k < g.length; n++) {
+        const tipo = v(92), pts = [];
+        if (tipo & 2) {
+          const bulge = v(72), chiusa = v(73), nv = v(93), V = [];
+          for (let j = 0; j < nv; j++) { const x = v(10), y = v(20); const b = bulge ? (prossimo(42) || 0) : 0; V.push({ x, y, b }); }
+          pts.push(...conBulge(V, true)); void chiusa;
+        } else {
+          const ne = v(93);
+          for (let j = 0; j < ne; j++) {
+            const et = v(72), q = [];
+            if (et === 1) { const x0 = v(10), y0 = v(20), x1 = v(11), y1 = v(21); q.push([x0, y0], [x1, y1]); }
+            else if (et === 2) {
+              const cx = v(10), cy = v(20), r = v(40), s = v(50) * RAD, e = v(51) * RAD, ccw = v(73);
+              if (ccw) { q.push([cx + r * Math.cos(s), cy + r * Math.sin(s)]); arco(cx, cy, r, s, e, q); }
+              else { const t = [[cx + r * Math.cos(-e), cy + r * Math.sin(-e)]]; arco(cx, cy, r, -e, -s, t); q.push(...t.reverse()); }
+            } else if (et === 3) {
+              const cx = v(10), cy = v(20), mx = v(11), my = v(21), rr = v(40), s = v(50) * RAD, e = v(51) * RAD, ccw = v(73);
+              if (ccw) ellisse(cx, cy, mx, my, rr, s, e, 1, q, true);
+              else { const t = []; ellisse(cx, cy, mx, my, rr, -e, -s, 1, t, true); q.push(...t.reverse()); }
+            } else if (et === 4) {
+              const gr = v(94); v(73); v(74); const nk = v(95), nc = v(96), nodi = [], ctrl = [], pesi = [], fit = [];
+              for (let a = 0; a < nk; a++) nodi.push(v(40));
+              for (let a = 0; a < nc; a++) { ctrl.push([v(10), v(20)]); const w = prossimo(42); if (w != null) pesi.push(w); }
+              const nf = prossimo(97) || 0; for (let a = 0; a < nf; a++) fit.push([v(11), v(21)]);
+              q.push(...spline(gr, nodi, ctrl, pesi, fit, false));
+            }
+            // i lati si accodano: si salta il primo punto se coincide con l'ultimo già messo
+            q.forEach((p, a) => { const u = pts[pts.length - 1]; if (!(a === 0 && u && Math.abs(u[0] - p[0]) < 1e-9 && Math.abs(u[1] - p[1]) < 1e-9)) pts.push(p); });
+          }
+        }
+        const nb = v(97); for (let a = 0; a < nb; a++) v(330);
+        if (pts.length >= 3) anelli.push(pts);
+      }
+      return anelli;
+    }
+
+    // Centro della scritta (dx, dy nel sistema della scritta) a partire dal punto d'inserimento
+    const centro = (x, y, dx, dy, rot) => { const c = Math.cos(rot * RAD), s = Math.sin(rot * RAD); return [x + dx * c - dy * s, y + dx * s + dy * c]; };
+
+    // Entità → poli/testi in coordinate del disegno. m: trasformazione dei blocchi in cui si trova; lp: layer del blocco
+    function converti(e, m, lp, dest, prof) {
+      const g = e.g;
+      if (fl(g, 67) === 1 || fl(g, 60) === 1) return; // spazio carta, invisibile
+      let layer = (val(g, 8, '0') || '0').trim(); if (layer === '0' && lp) layer = lp;
+      const nz = fl(g, 230, 1), mo = nz < 0 ? per(m, SPECCHIO) : m; // oggetti con estrusione rovesciata
+      const add = (pts, chiusa, M, extra) => { if (pts.length >= 2) dest.poli.push(Object.assign({ layer, pts: pts.map(p => app(M, p)), chiusa }, extra || {})); };
+      const scritta = (x, y, cx, cy, t, h, rot, M) => {
+        t = D.pulisciMtext(t); if (!t) return;
+        const p = app(M, [x, y]), q = app(M, [cx, cy]);
+        // rotazione e altezza trasformate (blocchi ruotati, scalati o specchiati)
+        const ux = [Math.cos(rot * RAD), Math.sin(rot * RAD)], vx = [M[0] * ux[0] + M[2] * ux[1], M[1] * ux[0] + M[3] * ux[1]];
+        const det = M[0] * M[3] - M[1] * M[2], sc = Math.sqrt(Math.abs(det)) || 1;
+        let r = Math.atan2(vx[1], vx[0]) / RAD; if (det < 0) r += 180; r = ((r % 360) + 360) % 360;
+        dest.testi.push({ layer, x: p[0], y: p[1], cx: q[0], cy: q[1], t, h: h * sc, rot: Math.round(r * 1e6) / 1e6 });
+      };
       switch (e.tipo) {
         case 'LWPOLYLINE': {
           const chiusa = (fl(g, 70) & 1) === 1, V = [];
@@ -995,91 +1226,138 @@ var ES = (typeof globalThis !== 'undefined' ? globalThis : window).ES = (typeof 
             else if (c === 20 && cur) cur.y = parseFloat(v);
             else if (c === 42 && cur) cur.b = parseFloat(v);
           }
-          const pts = [];
-          V.forEach((p, k) => {
-            if (k === 0) pts.push([p.x, p.y]);
-            else bulgeTo([V[k - 1].x, V[k - 1].y], [p.x, p.y], V[k - 1].b, pts);
-          });
-          if (chiusa && V.length >= 2 && V[V.length - 1].b) bulgeTo([V[V.length - 1].x, V[V.length - 1].y], [V[0].x, V[0].y], V[V.length - 1].b, pts);
-          add(pts, chiusa); break;
+          add(conBulge(V, chiusa), chiusa, mo); break;
         }
-        case 'LINE': add([[fl(g, 10), fl(g, 20)], [fl(g, 11), fl(g, 21)]], false); break;
-        case 'CIRCLE': { const pts = []; const cx = fl(g, 10), cy = fl(g, 20), r = fl(g, 40); arco(cx, cy, r, 0, 2 * Math.PI, pts); add(pts, true); break; }
+        case 'POLYLINE': {
+          const flag = fl(g, 70);
+          if (flag & (16 | 64)) break; // mesh e polyface: non sono confini
+          const V = e.vert.filter(v => (fl(v, 70) & 16) === 0).map(v => ({ x: fl(v, 10), y: fl(v, 20), b: fl(v, 42) }));
+          const chiusa = (flag & 1) === 1;
+          add(conBulge(V, chiusa), chiusa, flag & 8 ? m : mo); break; // le 3D sono in coordinate del disegno
+        }
+        case 'LINE': add([[fl(g, 10), fl(g, 20)], [fl(g, 11), fl(g, 21)]], false, m); break;
+        case 'CIRCLE': { const pts = []; arco(fl(g, 10), fl(g, 20), fl(g, 40), 0, 2 * Math.PI, pts); add(pts, true, mo); break; }
         case 'ARC': {
-          const cx = fl(g, 10), cy = fl(g, 20), r = fl(g, 40), a0 = fl(g, 50) * Math.PI / 180, a1 = fl(g, 51) * Math.PI / 180;
-          const pts = [[cx + r * Math.cos(a0), cy + r * Math.sin(a0)]]; arco(cx, cy, r, a0, a1, pts); add(pts, false); break;
+          const cx = fl(g, 10), cy = fl(g, 20), r = fl(g, 40), a0 = fl(g, 50) * RAD, a1 = fl(g, 51) * RAD;
+          const pts = [[cx + r * Math.cos(a0), cy + r * Math.sin(a0)]]; arco(cx, cy, r, a0, a1, pts); add(pts, false, mo); break;
+        }
+        case 'ELLIPSE': {
+          const t0 = fl(g, 41), t1 = fl(g, 42, 2 * Math.PI), pts = [];
+          const intera = Math.abs(t1 - t0 - 2 * Math.PI) < 1e-6 || Math.abs(t1 - t0) < 1e-9;
+          ellisse(fl(g, 10), fl(g, 20), fl(g, 11), fl(g, 21), fl(g, 40, 1), t0, intera ? t0 + 2 * Math.PI : t1, nz, pts, true);
+          if (intera) pts.pop();
+          add(pts, intera, m); break;
+        }
+        case 'SPLINE': {
+          const nodi = [], ctrl = [], pesi = [], fit = []; let cur = null, fcur = null;
+          for (const [c, v] of g) {
+            if (c === 40) nodi.push(parseFloat(v)); else if (c === 41) pesi.push(parseFloat(v));
+            else if (c === 10) { cur = [parseFloat(v), 0]; ctrl.push(cur); } else if (c === 20 && cur) cur[1] = parseFloat(v);
+            else if (c === 11) { fcur = [parseFloat(v), 0]; fit.push(fcur); } else if (c === 21 && fcur) fcur[1] = parseFloat(v);
+          }
+          const chiusa = (fl(g, 70) & 1) === 1, pts = spline(fl(g, 71, 3), nodi, ctrl, pesi, fit, chiusa);
+          if (chiusa && pts.length > 2) pts.pop();
+          add(pts, chiusa, m); break;
+        }
+        case 'SOLID': case 'TRACE': case '3DFACE': {
+          const P = [[fl(g, 10), fl(g, 20)], [fl(g, 11), fl(g, 21)], [fl(g, 12), fl(g, 22)], [fl(g, 13, fl(g, 12)), fl(g, 23, fl(g, 22))]];
+          const pts = e.tipo === '3DFACE' ? P : [P[0], P[1], P[3], P[2]]; // SOLID: il quarto vertice viene prima del terzo
+          const u = pts.filter((p, k) => !k || Math.hypot(p[0] - pts[k - 1][0], p[1] - pts[k - 1][1]) > 1e-9);
+          if (u.length >= 3) add(u, true, e.tipo === '3DFACE' ? m : mo);
+          break;
+        }
+        case 'HATCH': {
+          const A = contorniHatch(g); if (!A.length) break;
+          const M = A.map(r => r.map(p => app(mo, p)));
+          dest.poli.push({ layer, pts: M[0], chiusa: true, anelli: M, tratteggio: (val(g, 2, '') || '').trim() });
+          break;
         }
         case 'TEXT': case 'ATTRIB': {
-          let t = val(g, 1, ''); t = D.pulisciMtext(t);
-          // Con l'allineamento diverso da «sinistra» il punto vero è il secondo (11/21)
-          const al = fl(g, 72) || fl(g, 74);
-          const x = al ? fl(g, 11, fl(g, 10)) : fl(g, 10), y = al ? fl(g, 21, fl(g, 20)) : fl(g, 20);
-          if (t) dest.testi.push({ layer, x, y, t, h: fl(g, 40, 1), rot: fl(g, 50) });
+          if (e.tipo === 'ATTRIB' && (fl(g, 70) & 1)) break; // attributo invisibile
+          const t = val(g, 1, ''), h = fl(g, 40, 1), rot = fl(g, 50), wf = fl(g, 41, 1) || 1;
+          // Allineamento: 72 orizzontale (0 sinistra, 1 centro, 2 destra, 3 allineato, 4 medio, 5 adattato), 73/74 verticale
+          const ah = fl(g, 72), av = e.tipo === 'ATTRIB' ? fl(g, 74) : fl(g, 73);
+          const p10 = [fl(g, 10), fl(g, 20)], p11 = [fl(g, 11, p10[0]), fl(g, 21, p10[1])];
+          const ins = ah || av ? p11 : p10;
+          const w = D.pulisciMtext(t).length * h * 0.62 * wf;
+          let c;
+          if (ah === 3 || ah === 5) c = centro((p10[0] + p11[0]) / 2, (p10[1] + p11[1]) / 2, 0, h / 2, rot);
+          else if (ah === 4) c = ins;
+          else c = centro(ins[0], ins[1], ah === 1 ? 0 : ah === 2 ? -w / 2 : w / 2, av === 2 ? 0 : av === 3 ? -h / 2 : h / 2, rot);
+          scritta(ins[0], ins[1], c[0], c[1], t, h, rot, mo);
           break;
         }
         case 'MTEXT': {
           let t = ''; for (const [c, v] of g) if (c === 3) t += v; t += val(g, 1, '');
-          t = D.pulisciMtext(t);
-          if (t) dest.testi.push({ layer, x: fl(g, 10), y: fl(g, 20), t, h: fl(g, 40, 1), rot: fl(g, 50) });
+          const h = fl(g, 40, 1), x = fl(g, 10), y = fl(g, 20);
+          const dx = val(g, 11), rot = dx != null ? Math.atan2(fl(g, 21), fl(g, 11)) / RAD : fl(g, 50);
+          // Punto di attacco 71: 1-3 in alto, 4-6 al centro, 7-9 in basso; sinistra, centro, destra
+          const at = fl(g, 71, 1) || 1, righe = (t.match(/\\P/g) || []).length + 1, pulito = D.pulisciMtext(t);
+          const w = Math.min(fl(g, 41) || Infinity, pulito.length / righe * h * 0.62), H = righe * h * 1.4;
+          const col = (at - 1) % 3, rig = Math.floor((at - 1) / 3);
+          const c = centro(x, y, col === 0 ? w / 2 : col === 2 ? -w / 2 : 0, rig === 0 ? -H / 2 : rig === 2 ? H / 2 : 0, rot);
+          scritta(x, y, c[0], c[1], t, h, rot, m);
           break;
         }
         case 'INSERT': {
-          const b = ctx && ctx.blocchi[val(g, 2, '')];
-          if (!b) break;
-          const ix = fl(g, 10), iy = fl(g, 20), sx = fl(g, 41, 1) || 1, sy = fl(g, 42, 1) || 1, rot = fl(g, 50) * Math.PI / 180;
-          const bx = b.base[0], by = b.base[1], cs = Math.cos(rot), sn = Math.sin(rot);
-          const tr = p => { const x = (p[0] - bx) * sx, y = (p[1] - by) * sy; return [ix + x * cs - y * sn, iy + x * sn + y * cs]; };
-          b.poli.forEach(p => dest.poli.push({ layer: p.layer === '0' ? layer : p.layer, pts: p.pts.map(tr), chiusa: p.chiusa }));
-          b.testi.forEach(t => { const q = tr([t.x, t.y]); dest.testi.push({ ...t, layer: t.layer === '0' ? layer : t.layer, x: q[0], y: q[1], h: t.h * Math.abs(sy) }); });
+          const b = blocchi[(val(g, 2, '') || '').trim()];
+          if (!b || prof > 12) break;
+          const ix = fl(g, 10), iy = fl(g, 20), sx = fl(g, 41, 1) || 1, sy = fl(g, 42, 1) || 1, rot = fl(g, 50) * RAD;
+          const nc = Math.max(1, fl(g, 70, 1)), nr = Math.max(1, fl(g, 71, 1)), dc = fl(g, 44), dr = fl(g, 45);
+          const cs = Math.cos(rot), sn = Math.sin(rot);
+          for (let r = 0; r < nr; r++) for (let c = 0; c < nc; c++) {
+            // MINSERT: righe e colonne nel sistema ruotato del blocco
+            const ox = c * dc, oy = r * dr;
+            const T = [cs * sx, sn * sx, -sn * sy, cs * sy, ix + ox * cs - oy * sn - (b.base[0] * sx * cs - b.base[1] * sy * sn), iy + ox * sn + oy * cs - (b.base[0] * sx * sn + b.base[1] * sy * cs)];
+            const M = per(mo, T);
+            b.ent.forEach(x => converti(x, M, layer, dest, prof + 1));
+          }
           break;
         }
       }
     }
 
-    // POLYLINE è seguita da VERTEX… e SEQEND
-    function polyline(e, dest, ctx) {
-      const g = e.g, layer = (val(g, 8, '0') || '0').trim(), flag = fl(g, 70);
-      const V = [];
-      while (i < cp.length && seg() === 'VERTEX') { const v = entita(); if ((fl(v.g, 70) & 16) === 0) V.push({ x: fl(v.g, 10), y: fl(v.g, 20), b: fl(v.g, 42) }); }
-      if (seg() === 'SEQEND') entita();
-      if (flag & (16 | 64)) return; // mesh e polyface: non sono confini
-      const pts = [];
-      V.forEach((p, k) => { if (k === 0) pts.push([p.x, p.y]); else bulgeTo([V[k - 1].x, V[k - 1].y], [p.x, p.y], V[k - 1].b, pts); });
-      const chiusa = (flag & 1) === 1;
-      if (chiusa && V.length >= 2 && V[V.length - 1].b) bulgeTo([V[V.length - 1].x, V[V.length - 1].y], [V[0].x, V[0].y], V[V.length - 1].b, pts);
-      if (pts.length >= 2) dest.poli.push({ layer, pts, chiusa });
-    }
-
-    const ctx = { blocchi: out.blocchi };
+    const ent = [];
     while (i < cp.length) {
       if (!(cp[i][0] === 0 && cp[i][1].trim() === 'SECTION')) { i++; continue; }
       i++;
       const nome = cp[i] && cp[i][0] === 2 ? cp[i][1].trim() : ''; i++;
       while (i < cp.length && !(cp[i][0] === 0 && cp[i][1].trim() === 'ENDSEC')) {
         if (nome === 'HEADER' && cp[i][0] === 9 && cp[i][1].trim() === '$INSUNITS') { out.unita = parseInt(cp[i + 1][1], 10) || 0; i += 2; continue; }
-        if (nome === 'BLOCKS' && seg() === 'BLOCK') {
-          const b = entita(), bn = val(b.g, 2, ''), blk = { base: [fl(b.g, 10), fl(b.g, 20)], poli: [], testi: [] };
-          while (i < cp.length && seg() !== 'ENDBLK') {
-            if (seg() == null) { i++; continue; }
-            const e = entita();
-            if (e.tipo === 'POLYLINE') polyline(e, blk, ctx); else converti(e, blk, ctx);
-          }
-          if (seg() === 'ENDBLK') entita();
-          out.blocchi[bn] = blk; continue;
-        }
-        if (nome === 'ENTITIES' && seg() != null) {
-          const e = entita();
-          if (e.tipo === 'POLYLINE') polyline(e, out, ctx); else converti(e, out, ctx);
+        if (nome === 'TABLES' && seg() === 'LAYER') {
+          const e = entita(), n = (val(e.g, 2, '') || '').trim(), col = fl(e.g, 62, 7);
+          if (n) tabLayer[n] = { colore: Math.abs(col), spento: col < 0 || (fl(e.g, 70) & 1) === 1 };
           continue;
         }
+        if (nome === 'BLOCKS' && seg() === 'BLOCK') {
+          const b = entita(), bn = (val(b.g, 2, '') || '').trim(), blk = { base: [fl(b.g, 10), fl(b.g, 20)], ent: [] };
+          while (i < cp.length && seg() !== 'ENDBLK') { if (seg() == null) { i++; continue; } blk.ent.push(entita()); }
+          if (seg() === 'ENDBLK') entita();
+          if (!/^\*(paper_space|model_space)/i.test(bn)) blocchi[bn] = blk;
+          continue;
+        }
+        if (nome === 'ENTITIES' && seg() != null) { ent.push(entita()); continue; }
         i++;
       }
       i++;
     }
-    out.poli.forEach(p => { (out.layers[p.layer] = out.layers[p.layer] || { poli: 0, chiuse: 0, testi: 0 }).poli++; if (p.chiusa) out.layers[p.layer].chiuse++; });
-    out.testi.forEach(t => { (out.layers[t.layer] = out.layers[t.layer] || { poli: 0, chiuse: 0, testi: 0 }).testi++; });
-    delete out.blocchi;
+    // I blocchi si espandono alla fine: un blocco può essere usato in un altro definito dopo
+    ent.forEach(e => converti(e, ID, '', out, 0));
+    const lay = n => (out.layers[n] = out.layers[n] || Object.assign({ poli: 0, chiuse: 0, testi: 0, colore: 7, spento: false }, tabLayer[n] || {}));
+    out.poli.forEach(p => { lay(p.layer).poli++; if (p.chiusa) out.layers[p.layer].chiuse++; });
+    out.testi.forEach(t => { lay(t.layer).testi++; });
     return out;
+  };
+
+  // Fattore per portare il disegno in metri: dall'unità dichiarata ($INSUNITS) oppure, se manca, dalle dimensioni
+  // (un piano particellare in metri va da qualche decina di metri a qualche decina di chilometri)
+  D.fattoreMetri = dxf => {
+    const k = { 1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01, 6: 1, 14: 0.1 }[dxf.unita];
+    if (k) return k;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    dxf.poli.forEach(p => p.pts.forEach(q => { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }));
+    const s = Math.max(x1 - x0, y1 - y0);
+    return isFinite(s) && s > 2e5 && s < 2e8 ? 0.001 : 1;
   };
 
   // Scrittura DXF R12 (per riportare in CAD le aree calcolate con le etichette). layers: {nome: colore ACI}
@@ -1331,6 +1609,19 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
   G.intersezione = (a, b) => (vuoto(a) || vuoto(b) ? [] : sicuro((x, y) => PC().intersection(x, y), [a, b], () => []));
   G.differenza = (a, ...b) => { b = b.filter(m => !vuoto(m)); if (vuoto(a)) return []; if (!b.length) return a; return sicuro((x, ...y) => PC().difference(x, ...y), [a, ...b], () => a); };
 
+  // Anelli → multipoligono con la regola pari/dispari (contorni dei tratteggi: un anello dentro un altro è un buco)
+  G.pariDispari = R => { const L = R.map(r => [[r]]); return L.length === 1 ? L[0] : sicuro((...X) => PC().xor(...X), L, () => L.flat().map(P => P)); };
+  // Distanza di un punto dal contorno di un anello
+  G.distAnello = (x, y, r) => {
+    let d = Infinity;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const ax = r[j][0], ay = r[j][1], dx = r[i][0] - ax, dy = r[i][1] - ay, L2 = dx * dx + dy * dy;
+      const t = L2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L2)) : 0;
+      d = Math.min(d, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+    }
+    return d;
+  };
+
   // Poligono con buchi → poligoni senza buchi con la stessa area complessiva: si taglia in verticale sul centro di un
   // buco e si ripete sulle due metà (serve ai formati che hanno solo contorni chiusi, come il DXF per il CAD)
   G.senzaBuchi = (P, prof = 0) => {
@@ -1359,7 +1650,9 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
   // ---- Ricostruzione dei poligoni da linee sciolte (confini catastali disegnati come LINE o polilinee aperte) ----
   // Le estremità vicine meno di tol vengono unite, i tratti spezzati dove un'estremità cade sopra un altro tratto,
   // poi si percorrono le facce del grafo planare tenendo sempre la faccia a sinistra.
-  G.poligonizza = function (linee, tol = 0.01) {
+  // spazio: le estremità rimaste libere si collegano al tratto più vicino se distano meno di questo (linee che non arrivano
+  // del tutto al confine: capita spesso nei disegni catastali vettorializzati)
+  G.poligonizza = function (linee, tol = 0.01, spazio = 0) {
     const P = [], key = new Map(), cella = tol * 4;
     const vid = (x, y) => {
       const gx = Math.round(x / cella), gy = Math.round(y / cella);
@@ -1385,6 +1678,32 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
         if (t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9) nuoviP.push([A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1])]);
       } });
       nuoviP.forEach(q => vid(q[0], q[1]));
+    }
+    // Estremità libere vicine a un altro tratto (entro «spazio»): si aggiunge il tratto che le collega
+    if (spazio > tol && seg.length) {
+      const grado = new Map(); seg.forEach(([a, b]) => { grado.set(a, (grado.get(a) || 0) + 1); grado.set(b, (grado.get(b) || 0) + 1); });
+      const liberi = [...grado].filter(([, n]) => n === 1).map(([v]) => v);
+      if (liberi.length) {
+        const gz = Math.max(spazio * 4, 1), cel = new Map();
+        seg.forEach((sg, k) => { const A = P[sg[0]], B = P[sg[1]]; for (let gx = Math.floor((Math.min(A[0], B[0]) - spazio) / gz); gx <= Math.floor((Math.max(A[0], B[0]) + spazio) / gz); gx++) for (let gy = Math.floor((Math.min(A[1], B[1]) - spazio) / gz); gy <= Math.floor((Math.max(A[1], B[1]) + spazio) / gz); gy++) { const kk = gx + ',' + gy; (cel.get(kk) || cel.set(kk, []).get(kk)).push(k); } });
+        const extra = [];
+        liberi.forEach(v => {
+          const V = P[v], L = cel.get(Math.floor(V[0] / gz) + ',' + Math.floor(V[1] / gz)) || [];
+          let best = null;
+          L.forEach(k => {
+            const [a, b] = seg[k]; if (a === v || b === v) return;
+            const A = P[a], B = P[b], dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy;
+            const t = L2 ? Math.max(0, Math.min(1, ((V[0] - A[0]) * dx + (V[1] - A[1]) * dy) / L2)) : 0;
+            // vicino a un'estremità libera: ci si aggancia all'estremità
+            let q = [A[0] + t * dx, A[1] + t * dy];
+            if (t < 0.02 || Math.hypot(q[0] - A[0], q[1] - A[1]) < spazio / 2) q = A; else if (t > 0.98 || Math.hypot(q[0] - B[0], q[1] - B[1]) < spazio / 2) q = B;
+            const d = Math.hypot(q[0] - V[0], q[1] - V[1]);
+            if (d > tol && d <= spazio && (!best || d < best.d)) best = { d, q };
+          });
+          if (best) extra.push([v, best.q]);
+        });
+        extra.forEach(([v, q]) => { const w = vid(q[0], q[1]); if (w !== v) seg.push([v, w]); });
+      }
     }
     // Spezza i tratti nei vertici che ci cadono sopra (giunzioni a T e incroci appena aggiunti)
     const grid = new Map(), gs = Math.max(1, (() => { const b = G.bboxPts(P); return Math.max(b[2] - b[0], b[3] - b[1]) / 200; })());
@@ -1473,6 +1792,9 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
     return 'sfondo';
   };
 
+  // Ruolo proposto per un layer del disegno: i layer spenti o congelati in CAD non si usano
+  A.ruoloLayer = (dxf, nome) => (dxf && dxf.layers && dxf.layers[nome] && dxf.layers[nome].spento ? 'ignora' : A.ruoloAuto(nome));
+
   // Etichetta di particella → {fg, map, sub}. opt.fgMap: «1/100» si legge foglio 1 mappale 100.
   A.etichetta = (t, opt = {}) => {
     const s = String(t || '').trim().replace(/\s+/g, ' ');
@@ -1499,13 +1821,21 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
   A.importaDxf = function (dxf, opt) {
     // il foglio delle particelle senza foglio nell'etichetta: dalla scritta «FOGLIO n» più vicina
     if (!opt.fgDa) { const F = A.scritteFoglio(dxf.testi); if (F.length) opt = { ...opt, fgDa: (x, y) => F.reduce((b, f) => (Math.hypot(f.x - x, f.y - y) < Math.hypot(b.x - x, b.y - y) ? f : b)).fg }; }
-    opt = Object.assign({ sottrai: true, scheggia: 0.5, poligonizza: true, tol: 0.01 }, opt || {});
-    const ruolo = l => (opt.ruoli && opt.ruoli[l]) || A.ruoloAuto(l);
+    opt = Object.assign({ sottrai: true, scheggia: 0.5, poligonizza: true, tol: 0.01, spazio: 0.2 }, opt || {});
+    const ruolo = l => (opt.ruoli && opt.ruoli[l]) || A.ruoloLayer(dxf, l);
     const avvisi = [];
-    const chiusi = { part: [], espr: [], servop: [], serv: [], occ: [] }, aperte = [], sfondo = [], chiusePart = [];
+    const chiusi = { part: [], espr: [], servop: [], serv: [], occ: [] }, aperte = [], sfondo = [], chiusePart = [], aperteAree = { espr: [], servop: [], serv: [], occ: [] };
     dxf.poli.forEach(p => {
       const r = ruolo(p.layer);
       if (r === 'ignora' || r === 'testi') return;
+      // Tratteggio: tutti i contorni insieme, quelli interni sono buchi (pari e dispari)
+      if (p.anelli) {
+        if (r === 'sfondo') { p.anelli.forEach(a => sfondo.push({ layer: p.layer, pts: a, chiusa: true })); return; }
+        const R = p.anelli.map(a => G.pulisci(a)).filter(Boolean);
+        const M = R.length === 1 ? [[R[0]]] : G.pariDispari(R);
+        M.forEach(P => { if (r === 'part') chiusePart.push({ layer: p.layer, pts: P[0], chiusa: true, buchi: P.slice(1) }); else chiusi[r].push({ layer: p.layer, poly: P }); });
+        return;
+      }
       if (r === 'sfondo') { sfondo.push({ layer: p.layer, pts: p.pts, chiusa: p.chiusa }); return; }
       if (r === 'part' && !p.chiusa) {
         // Polilinea aperta ma con estremi coincidenti: è chiusa di fatto
@@ -1517,20 +1847,35 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
       const q = p.chiusa || Math.hypot(p.pts[0][0] - p.pts[p.pts.length - 1][0], p.pts[0][1] - p.pts[p.pts.length - 1][1]) <= opt.tol ? G.pulisci(p.pts) : null;
       if (q && r === 'part') chiusePart.push({ layer: p.layer, pts: q, chiusa: true });
       else if (q) chiusi[r].push({ layer: p.layer, poly: [q] });
-      else if (r !== 'part') { sfondo.push({ layer: p.layer, pts: p.pts, chiusa: false }); avvisi.push(`Layer «${p.layer}»: una linea non chiusa è stata disegnata ma non conteggiata`); }
+      else if (r !== 'part') aperteAree[r].push(p);
+    });
+    // Aree d'intervento disegnate a tratti (LINE, polilinee aperte o con un piccolo spazio prima della chiusura):
+    // si ricostruiscono i contorni; quello che resta aperto si disegna ma non si conta
+    A.TIPI.forEach(r => {
+      const L = aperteAree[r]; if (!L.length) return;
+      const facce = G.poligonizza(L, opt.tol, opt.spazio);
+      facce.forEach(P => chiusi[r].push({ layer: L[0].layer, poly: P }));
+      const usate = new Set(); facce.forEach(P => P.forEach(a => a.forEach(v => usate.add(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100)))));
+      const rimaste = L.filter(p => !p.pts.every(v => usate.has(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100))));
+      rimaste.forEach(p => sfondo.push({ layer: p.layer, pts: p.pts, chiusa: false }));
+      if (facce.length) avvisi.push(`Layer «${L[0].layer}»: ${facce.length} ${facce.length === 1 ? 'area ricostruita' : 'aree ricostruite'} da linee non chiuse`);
+      if (rimaste.length) avvisi.push(`Layer «${L[0].layer}»: ${rimaste.length} ${rimaste.length === 1 ? 'linea non chiusa disegnata' : 'linee non chiuse disegnate'} ma non conteggiate`);
     });
     // Confini catastali disegnati a tratti: si ricostruiscono i poligoni
     // Se ci sono linee sciolte anche i contorni chiusi entrano nel grafo: le linee che vi si appoggiano chiudono le particelle vicine
-    if (!(opt.poligonizza && aperte.length)) chiusePart.forEach(c => chiusi.part.push({ layer: c.layer, poly: [c.pts] }));
+    if (!(opt.poligonizza && aperte.length)) chiusePart.forEach(c => chiusi.part.push({ layer: c.layer, poly: [c.pts, ...(c.buchi || [])] }));
     if (opt.poligonizza && aperte.length) {
-      const facce = G.poligonizza(aperte.concat(chiusePart), opt.tol);
+      const facce = G.poligonizza(aperte.concat(chiusePart), opt.tol, opt.spazio);
       facce.forEach(P => chiusi.part.push({ layer: aperte[0].layer, poly: P }));
       if (facce.length) avvisi.push(`${facce.length} particelle ricostruite da linee sciolte`);
     }
 
     // Testi: a ogni testo il poligono più piccolo che lo contiene, per ciascun gruppo
     // (le scritte «FOGLIO n» danno il foglio, non sono numeri di particella)
-    const testi = dxf.testi.filter(t => ruolo(t.layer) !== 'ignora' && !A.scritteFoglio([t]).length);
+    // (si usa il centro della scritta, non il punto d'inserimento: un numero allineato a sinistra o in basso può avere il
+    // punto d'inserimento fuori dalla sua particella)
+    const testi = dxf.testi.filter(t => ruolo(t.layer) !== 'ignora' && !A.scritteFoglio([t]).length)
+      .map(t => (t.cx != null ? { ...t, x: t.cx, y: t.cy, x0: t.x, y0: t.y } : t));
     const assegna = (polys, filtro) => {
       polys.forEach(p => { p.b = G.bboxPts(p.poly[0]); p.a = G.areaPoly(p.poly); p.testi = []; });
       testi.forEach(t => {
@@ -1541,13 +1886,30 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
       });
     };
     const leggi = (p, pref) => {
-      const L = p.testi.slice().sort((a, b) => (b.layer === pref) - (a.layer === pref) || b.h - a.h);
+      // prima le scritte del layer stesso, poi quelle dei layer dei numeri e delle particelle, per ultime quelle dello
+      // sfondo (quote altimetriche, numeri civici…); a parità, la più alta
+      const rango = t => (t.layer === pref ? 0 : ['part', 'testi'].includes(ruolo(t.layer)) ? 1 : ruolo(t.layer) === 'sfondo' ? 3 : 2);
+      const L = p.testi.slice().sort((a, b) => rango(a) - rango(b) || b.h - a.h);
       for (const t of L) { const e = A.etichetta(t.t, opt); if (e) return { ...e, fg: e.fg || (opt.fgDa && opt.fgDa(t.x, t.y)) || opt.fg || '', testo: t.t }; }
       return null;
     };
 
     // Particelle catastali
     assegna(chiusi.part, t => ['part', 'testi', 'sfondo'].includes(ruolo(t.layer)));
+    // Numeri scritti appena fuori dal contorno (particelle strette, scritta a cavallo del confine): vanno alla particella
+    // senza numero più vicina, se distano dal suo confine meno di due altezze della scritta
+    {
+      const dentro = new Set(); chiusi.part.forEach(p => p.testi.forEach(t => dentro.add(t)));
+      const senza = chiusi.part.filter(p => p.poly.length <= 3 && !p.testi.some(t => A.etichetta(t.t, opt)));
+      const coppie = [];
+      testi.filter(t => !dentro.has(t) && ['part', 'testi'].includes(ruolo(t.layer)) && A.etichetta(t.t, opt)).forEach(t => {
+        const lim = Math.max(2 * (t.h || 0), 0.5);
+        senza.forEach(p => { if (t.x < p.b[0] - lim || t.x > p.b[2] + lim || t.y < p.b[1] - lim || t.y > p.b[3] + lim) return; const d = G.distAnello(t.x, t.y, p.poly[0]); if (d <= lim) coppie.push({ t, p, d }); });
+      });
+      const usatoT = new Set(), usatoP = new Set();
+      coppie.sort((a, b) => a.d - b.d).forEach(c => { if (usatoT.has(c.t) || usatoP.has(c.p)) return; usatoT.add(c.t); usatoP.add(c.p); c.p.testi.push(c.t); });
+      if (usatoP.size) avvisi.push(`${usatoP.size} ${usatoP.size === 1 ? 'numero scritto' : 'numeri scritti'} appena fuori dalla particella: ${usatoP.size === 1 ? 'assegnato' : 'assegnati'} alla particella vicina senza numero (verifica)`);
+    }
     const part = chiusi.part.map(p => {
       // Un poligono con dentro tre o più buchi è lo «sfondo» tra le particelle (la zona fuori dai confini), non una particella
       const e = p.poly.length > 3 ? null : leggi(p, p.layer);
@@ -1850,7 +2212,7 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
     const dopo = mcf ? s.slice(mcf.index + mcf[0].length) : s;
     const mt = reTit.exec(dopo) || reTit.exec(s.replace(/^.*?(?=propriet|nuda|usufrutt|compropr|enfiteu|livell|diritto)/i, ''));
     if (mt) { o.titolo = mt[1].replace(/\s+/g, ' ').trim(); o.quota = (mt[2] || '').replace(/\s/g, ''); }
-    if (!o.quota) { const mq = /(\d+\s*\/\s*\d+)\s*$/.exec(s); if (mq) o.quota = mq[1].replace(/\s/g, ''); }
+    if (!o.quota) { const mq = /(?<![\d\/.\-])(\d+\s*\/\s*\d+)\s*$/.exec(s); if (mq) o.quota = mq[1].replace(/\s/g, ''); }
     // Nome: quello che sta prima di nato/sede/CF/diritto
     const fine = [/\s+nat[oa]\s+a\s+/i, /\s+con\s+sede\s+/i, /\s*[-–,]?\s*c\.?\s?f\.?\s*:?\s*/i, /\s*[-–,]?\s*cod(?:ice)?\.?\s*fisc/i, C.reCF, /\s+(?:propriet|nuda\s+propr|usufrutt|compropr|enfiteu|livell)/i]
       .map(r => { const x = r.exec(s); return x ? x.index : -1; }).filter(i => i > 0);
@@ -1868,7 +2230,9 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
     else if (/\n/.test(t)) {
       seg = [];
       t.split('\n').map(x => x.trim()).filter(Boolean).forEach(r => {
-        if (!seg.length || !inizioRiga.test(r)) seg.push(r); else seg[seg.length - 1] += ' ' + r;
+        // una riga che comincia con il codice fiscale continua la persona sopra, se quella non ne ha ancora uno
+        const cfPrima = new RegExp('^(?:' + C.reCF.source + ')', 'i').test(r) && seg.length && !C.reCF.test(seg[seg.length - 1]);
+        if (!seg.length || !(inizioRiga.test(r) || cfPrima)) seg.push(r); else seg[seg.length - 1] += ' ' + r;
       });
     } else seg = [t];
     const out = [];
@@ -1938,7 +2302,12 @@ ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span 
     // «Ditta» può essere il numero di ditta o il nome degli intestatari: si decide dal contenuto
     if (M.intest != null && M.nditta == null) {
       const vals = righe.slice(mp.riga + 1).map(r => str(r[M.intest])).filter(Boolean);
-      if (vals.length && vals.filter(v => /^\d{1,4}$/.test(v)).length / vals.length > 0.8) { M.nditta = M.intest; delete M.intest; }
+      if (vals.length && vals.filter(v => /^\d{1,4}$/.test(v)).length / vals.length > 0.8) {
+        M.nditta = M.intest; delete M.intest;
+        // la colonna degli intestatari può essere un'altra («Ditta» | … | «Intestatari»)
+        const j = (righe[mp.riga] || []).findIndex((h, k) => k !== M.nditta && C.CAMPI.intest.some(s => { const nh = U.norm(h); return nh === s || nh.startsWith(s + ' ') || (s.length > 3 && nh.startsWith(s)); }));
+        if (j >= 0 && !Object.values(M).includes(j)) M.intest = j;
+      }
     }
     const part = new Map(), ditteN = new Map(), ownersOf = new Map();
     // Formato a blocchi (riepilogo delle visure): il numero di ditta solo sulla prima riga del blocco, gli intestatari
@@ -5202,6 +5571,126 @@ Indennità complessive: esproprio {{tot.espr}} – servitù {{tot.serv}} – occ
   };
 })(ES);
 
+/* ---- preventivo.js ---- */
+// Preventivo spese di una pratica espropriativa (slegato dalle pratiche): si scelgono la procedura e i passaggi chiesti
+// dall'ente, il numero di ditte, intestatari e particelle; per ogni passaggio le ore del tecnico e le spese vive
+// (comunicazioni, notifiche, pubblicazioni, visure, tributi), poi imposte di registro, ipotecaria e catastale.
+// Valori unitari predefiniti indicativi, tutti modificabili: è una stima di massima, non un listino.
+(function (ES) {
+  'use strict';
+  const P = ES.prev = {};
+
+  P.PROCEDURE = {
+    art20: { nome: 'Esproprio ordinario', art: 'artt. 20 e 23', desc: 'Indennità provvisoria notificata, 30 giorni per accettare, poi decreto di esproprio.' },
+    art22: { nome: 'Esproprio d\'urgenza', art: 'artt. 22 e 23', desc: 'Decreto di esproprio con determinazione urgente dell\'indennità, senza la fase dell\'art. 20.' },
+    bis22: { nome: 'Occupazione d\'urgenza preordinata', art: 'art. 22-bis', desc: 'Decreto di occupazione d\'urgenza, immissione in possesso, poi decreto definitivo entro 5 anni.' },
+    serv: { nome: 'Asservimento (servitù)', art: 'artt. 20-23 e 44', desc: 'Come l\'esproprio, con decreto di asservimento per condotte, elettrodotti, accessi.' },
+    cess: { nome: 'Cessione volontaria', art: 'art. 45', desc: 'Accordo con i proprietari e atto di cessione, senza decreto.' },
+    occ49: { nome: 'Occupazione temporanea', art: 'artt. 49-50', desc: 'Aree di cantiere non soggette a esproprio: decreto, verbale, indennità e restituzione.' },
+    bis42: { nome: 'Acquisizione sanante', art: 'art. 42-bis', desc: 'Beni già utilizzati senza titolo valido: provvedimento di acquisizione con indennizzo.' }
+  };
+  const TUTTE = Object.keys(P.PROCEDURE), TRASF = ['art20', 'art22', 'bis22', 'serv', 'cess', 'bis42'], DPU = ['art20', 'art22', 'bis22', 'serv', 'cess'];
+
+  // base: pratica | ditta | intest | part — ore per unità; sp: spese per unità (com = comunicazione, not = notifica
+  // formale, voce di costo unitario); proc: procedure in cui il passaggio è proposto; fac: facoltativo (non spuntato)
+  P.VOCI = [
+    { k: 'incarico', g: 'Avvio', nome: 'Esame del progetto, sopralluogo e programmazione del lavoro', art: '', base: 'pratica', ore: 6, proc: TUTTE },
+    { k: 'visure', g: 'Avvio', nome: 'Visure catastali delle particelle', art: '', base: 'part', ore: 0.15, sp: ['visura'], proc: TUTTE, nota: 'Visure attuali e storiche per ricostruire la ditta catastale.' },
+    { k: 'ispez', g: 'Avvio', nome: 'Ispezioni ipotecarie (proprietà effettiva, ipoteche, pignoramenti)', art: 'art. 3 c. 2', base: 'intest', ore: 0.2, sp: ['ispezione'], proc: TRASF, nota: 'Il proprietario è chi risulta dai registri catastali, salvo diversa conoscenza (art. 3 c. 2).' },
+    { k: 'anagr', g: 'Avvio', nome: 'Ricerca di residenze, eredi e recapiti degli intestatari', art: '', base: 'intest', ore: 0.25, proc: TUTTE },
+    { k: 'piano', g: 'Avvio', nome: 'Piano particellare grafico e descrittivo', art: 'art. 16 c. 1', base: 'part', ore: 0.4, proc: TUTTE },
+    { k: 'avv11', g: 'Vincolo e pubblica utilità', nome: 'Avviso di avvio del procedimento per il vincolo preordinato all\'esproprio', art: 'art. 11', base: 'intest', ore: 0.15, sp: ['com'], proc: DPU, nota: 'Almeno 20 giorni prima della delibera; con più di 50 destinatari si fa con avviso pubblico (art. 11 c. 2).' },
+    { k: 'avv16', g: 'Vincolo e pubblica utilità', nome: 'Avviso di avvio del procedimento per la dichiarazione di pubblica utilità', art: 'art. 16 c. 4', base: 'intest', ore: 0.15, sp: ['com'], proc: DPU, nota: 'I proprietari possono presentare osservazioni entro 30 giorni (art. 16 c. 10).' },
+    { k: 'pubbl', g: 'Vincolo e pubblica utilità', nome: 'Avviso pubblico su quotidiano, albo e sito (più di 50 destinatari)', art: 'artt. 11 c. 2 e 16 c. 5', base: 'pratica', ore: 1.5, sp: ['quotidiano'], proc: [], auto: n => n.intest > 50, nota: 'Proposto da solo quando gli intestatari sono più di 50: sostituisce le comunicazioni personali.' },
+    { k: 'oss', g: 'Vincolo e pubblica utilità', nome: 'Esame delle osservazioni e controdeduzioni', art: 'art. 16 c. 10', base: 'ditta', ore: 0.5, proc: DPU },
+    { k: 'dpu17', g: 'Vincolo e pubblica utilità', nome: 'Comunicazione dell\'atto che dichiara la pubblica utilità', art: 'art. 17 c. 2', base: 'intest', ore: 0.1, sp: ['com'], proc: DPU, nota: 'Con l\'invito a fornire elementi utili alla stima (art. 17 c. 2).' },
+    { k: 'fraz', g: 'Catasto', nome: 'Rilievo e frazionamenti catastali (tipo di frazionamento Pregeo)', art: '', base: 'part', ore: 1.5, sp: ['frazionamento'], proc: TRASF, nota: 'Le particelle interessate solo in parte vanno frazionate prima del decreto o dell\'atto.' },
+    { k: 'stima', g: 'Indennità', nome: 'Stima delle indennità e relazione', art: 'artt. 32-40, 44, 50', base: 'part', ore: 0.5, proc: TUTTE },
+    { k: 'ind20', g: 'Indennità', nome: 'Notifica dell\'indennità provvisoria e invito ad accettarla', art: 'art. 20 c. 1-4', base: 'intest', ore: 0.3, sp: ['not'], proc: ['art20', 'serv', 'cess'], nota: 'I proprietari hanno 30 giorni per accettare (art. 20 c. 5); chi accetta può avere l\'acconto dell\'80% (art. 20 c. 6).' },
+    { k: 'acc', g: 'Indennità', nome: 'Accettazioni, dichiarazioni di libera proprietà e documenti per il pagamento', art: 'art. 20 c. 6-8', base: 'ditta', ore: 1.5, sp: ['com'], proc: ['art20', 'art22', 'bis22', 'serv', 'cess'] },
+    { k: 'cession', g: 'Indennità', nome: 'Atto di cessione volontaria (redazione e stipula)', art: 'art. 45', base: 'ditta', ore: 2.5, proc: ['cess'], nota: 'Prezzo di cessione (art. 45 c. 2): area edificabile indennità + 10%; area non edificabile + 50%; triplicata se coltivata dal proprietario coltivatore diretto.' },
+    { k: 'terna', g: 'Indennità', nome: 'Stima definitiva: commissione provinciale o terna di tecnici', art: 'art. 21', base: 'pratica', ore: 4, sp: ['terna'], proc: [], fac: true, nota: 'Solo se i proprietari non accettano e chiedono la terna (art. 21 c. 2).' },
+    { k: 'dep', g: 'Indennità', nome: 'Deposito delle indennità non accettate presso il MEF', art: 'artt. 20 c. 14 e 26', base: 'ditta', ore: 1, proc: [], fac: true, nota: 'Mettere nel numero solo le ditte che si prevede non accettino.' },
+    { k: 'urg22', g: 'Decreto e immissione', nome: 'Decreto di esproprio con determinazione urgente dell\'indennità', art: 'art. 22', base: 'pratica', ore: 5, proc: ['art22'], nota: 'Nei 30 giorni dall\'immissione i proprietari possono accettare o chiedere la terna (art. 22 c. 3).' },
+    { k: 'occ22bis', g: 'Decreto e immissione', nome: 'Decreto di occupazione d\'urgenza e indennità provvisoria', art: 'art. 22-bis', base: 'pratica', ore: 5, proc: ['bis22'], nota: 'Efficacia: immissione entro 3 mesi; il decreto definitivo entro 5 anni (art. 22-bis c. 6).' },
+    { k: 'dec23', g: 'Decreto e immissione', nome: 'Decreto di esproprio o di asservimento', art: 'art. 23', base: 'pratica', ore: 5, proc: ['art20', 'art22', 'bis22', 'serv'], nota: 'Da emanare entro il termine di efficacia della dichiarazione di pubblica utilità (5 anni, art. 13).' },
+    { k: 'notdec', g: 'Decreto e immissione', nome: 'Notifica del decreto ai proprietari con l\'avviso dell\'immissione', art: 'art. 23 c. 1 lett. g', base: 'intest', ore: 0.3, sp: ['not'], proc: ['art20', 'art22', 'bis22', 'serv', 'occ49', 'bis42'], nota: 'Nelle forme degli atti processuali civili, almeno 7 giorni prima dell\'immissione.' },
+    { k: 'imm', g: 'Decreto e immissione', nome: 'Immissione in possesso e verbale di stato di consistenza (con 2 testimoni)', art: 'art. 24', base: 'ditta', ore: 2.5, sp: ['testimoni'], proc: ['art20', 'art22', 'bis22', 'serv', 'occ49'], nota: 'Entro 2 anni dal decreto (art. 24 c. 1); in assenza del proprietario servono 2 testimoni non dipendenti del beneficiario.' },
+    { k: 'bur', g: 'Decreto e immissione', nome: 'Pubblicazione dell\'estratto del decreto sul Bollettino Ufficiale', art: 'art. 23 c. 5', base: 'pratica', ore: 0.5, sp: ['bur'], proc: ['art20', 'art22', 'bis22', 'serv', 'bis42'], nota: 'I terzi possono proporre opposizione entro 30 giorni dalla pubblicazione.' },
+    { k: 'regtr', g: 'Decreto e immissione', nome: 'Registrazione, trascrizione e voltura', art: 'art. 23 c. 2', base: 'ditta', ore: 0.6, proc: TRASF, nota: 'Imposte calcolate a parte, nella sezione «Imposte».' },
+    { k: 'occ49', g: 'Occupazione temporanea', nome: 'Decreto di occupazione temporanea delle aree di cantiere', art: 'art. 49', base: 'pratica', ore: 3, proc: ['occ49'], nota: 'Notifica almeno 7 giorni prima dell\'immissione (art. 49 c. 4).' },
+    { k: 'ind50', g: 'Occupazione temporanea', nome: 'Indennità di occupazione e liquidazione', art: 'art. 50', base: 'ditta', ore: 1, proc: ['occ49', 'bis22'], nota: 'Per ogni anno: 1/12 dell\'indennità di esproprio; per ogni mese o frazione: 1/12 di quella annua.' },
+    { k: 'rest', g: 'Occupazione temporanea', nome: 'Verbale di restituzione delle aree', art: '', base: 'ditta', ore: 1.5, sp: ['com'], proc: ['occ49'] },
+    { k: 'avv42', g: 'Acquisizione sanante', nome: 'Avvio del procedimento e istruttoria sull\'utilizzo senza titolo', art: 'artt. 7-8 L. 241/1990', base: 'intest', ore: 0.3, sp: ['com'], proc: ['bis42'] },
+    { k: 'prov42', g: 'Acquisizione sanante', nome: 'Provvedimento di acquisizione motivato e calcolo dell\'indennizzo', art: 'art. 42-bis c. 1-4', base: 'pratica', ore: 8, proc: ['bis42'], nota: 'Indennizzo: valore venale + 10% per il pregiudizio non patrimoniale + 5% annuo per il periodo di occupazione senza titolo.' },
+    { k: 'cdc42', g: 'Acquisizione sanante', nome: 'Comunicazione del provvedimento alla Corte dei conti', art: 'art. 42-bis c. 7', base: 'pratica', ore: 1, sp: ['com'], proc: ['bis42'], nota: 'Entro 30 giorni dall\'adozione.' },
+    { k: 'pag', g: 'Chiusura', nome: 'Liquidazione e pagamento delle indennità', art: 'artt. 20 c. 8 e 26', base: 'ditta', ore: 1, proc: TUTTE },
+    { k: 'arch', g: 'Chiusura', nome: 'Fascicolo, comunicazioni finali e archiviazione', art: '', base: 'pratica', ore: 3, proc: TUTTE }
+  ];
+
+  // Costi unitari predefiniti (euro), da adattare: tariffe postali, diritti di notifica e tributi cambiano nel tempo
+  P.COSTI = {
+    tariffa: { t: 'Tariffa oraria del tecnico', v: 55, u: '€/ora' },
+    racc: { t: 'Raccomandata A/R', v: 8.5, u: '€' },
+    pec: { t: 'PEC', v: 0, u: '€' },
+    messo: { t: 'Notifica con messo comunale', v: 12, u: '€' },
+    ag: { t: 'Notifica con ufficiale giudiziario / atti giudiziari', v: 20, u: '€' },
+    visura: { t: 'Visura catastale (per particella)', v: 1, u: '€' },
+    ispezione: { t: 'Ispezione ipotecaria (per nominativo)', v: 7, u: '€' },
+    frazionamento: { t: 'Tributi catastali di frazionamento (per particella)', v: 40, u: '€' },
+    quotidiano: { t: 'Avviso su quotidiano (per uscita)', v: 600, u: '€' },
+    bur: { t: 'Inserzione sul Bollettino Ufficiale', v: 150, u: '€' },
+    testimoni: { t: 'Rimborso testimoni (per immissione)', v: 50, u: '€' },
+    terna: { t: 'Compenso della terna di tecnici', v: 1500, u: '€' },
+    sg: { t: 'Spese generali', v: 10, u: '% onorario' },
+    cassa: { t: 'Cassa di previdenza', v: 4, u: '%' },
+    iva: { t: 'IVA', v: 22, u: '%' }
+  };
+  P.MEZZI = { racc: 'Raccomandata A/R', pec: 'PEC', messo: 'Messo comunale', ag: 'Ufficiale giudiziario / atti giudiziari' };
+  P.REGIMI = {
+    esente: 'Beneficiario Stato o ente pubblico: atti esenti da registro, ipotecaria e catastale (da verificare caso per caso)',
+    ordinario: 'Imposta di registro 9% (minimo 1.000 €) + ipotecaria 50 € + catastale 50 € per ogni trasferimento',
+    fisso: 'Imposte in misura fissa: registro, ipotecaria e catastale 200 € ciascuna per ogni atto'
+  };
+
+  P.nuovo = () => ({ proc: 'art20', ditte: 10, intest: 18, part: 15, mezzoCom: 'racc', mezzoNot: 'ag', regime: 'esente', valore: 0, costi: {}, sel: {}, qta: {}, ore: {}, extra: [] });
+
+  // Passaggi proposti per la procedura (più quelli automatici, es. avviso pubblico oltre 50 destinatari)
+  P.proposto = (s, v) => v.proc.includes(s.proc) || !!(v.auto && v.auto(s));
+  P.attivo = (s, v) => (v.k in (s.sel || {}) ? !!s.sel[v.k] : P.proposto(s, v));
+  P.costo = (s, k) => (s.costi && s.costi[k] != null && s.costi[k] !== '' ? +s.costi[k] : P.COSTI[k].v);
+  P.qtaBase = (s, v) => ({ pratica: 1, ditta: +s.ditte || 0, intest: +s.intest || 0, part: +s.part || 0 }[v.base]);
+
+  P.calcola = s => {
+    const righe = [];
+    let ore = 0, vive = 0;
+    P.VOCI.forEach(v => {
+      if (!P.attivo(s, v)) return;
+      const q = s.qta && s.qta[v.k] != null && s.qta[v.k] !== '' ? +s.qta[v.k] : P.qtaBase(s, v);
+      const oreU = s.ore && s.ore[v.k] != null && s.ore[v.k] !== '' ? +s.ore[v.k] : v.ore;
+      let spU = 0; const det = [];
+      (v.sp || []).forEach(x => {
+        const k = x === 'com' ? s.mezzoCom : x === 'not' ? s.mezzoNot : x, c = P.costo(s, k);
+        spU += c; if (c) det.push(P.COSTI[k].t);
+      });
+      const r = { k: v.k, g: v.g, nome: v.nome, art: v.art, nota: v.nota || '', base: v.base, q, oreU, ore: q * oreU, spU, spese: q * spU, det };
+      ore += r.ore; vive += r.spese; righe.push(r);
+    });
+    (s.extra || []).forEach((x, i) => { const q = +x.q || 0, r = { k: 'x' + i, g: 'Altre voci', nome: x.nome || 'Altra voce', art: x.art || '', nota: '', base: 'pratica', q, oreU: +x.ore || 0, ore: q * (+x.ore || 0), spU: +x.sp || 0, spese: q * (+x.sp || 0), det: [] }; ore += r.ore; vive += r.spese; righe.push(r); });
+    const onorario = ore * P.costo(s, 'tariffa'), sg = onorario * P.costo(s, 'sg') / 100;
+    const cassa = (onorario + sg) * P.costo(s, 'cassa') / 100, iva = (onorario + sg + cassa) * P.costo(s, 'iva') / 100;
+    // Imposte sui trasferimenti (una per ditta: ogni ditta è un trasferimento)
+    const nTr = TRASF.includes(s.proc) ? (+s.ditte || 0) : 0, imp = [];
+    if (nTr && s.regime === 'ordinario') {
+      const val = +s.valore || 0, perDitta = nTr ? val / nTr : 0, reg = Math.max(perDitta * 0.09, 1000) * nTr;
+      imp.push({ t: `Imposta di registro 9% (minimo 1.000 € per trasferimento) × ${nTr}`, v: reg }, { t: `Imposta ipotecaria 50 € × ${nTr}`, v: 50 * nTr }, { t: `Imposta catastale 50 € × ${nTr}`, v: 50 * nTr });
+    } else if (nTr && s.regime === 'fisso') imp.push({ t: `Registro, ipotecaria e catastale in misura fissa (3 × 200 €) × ${nTr}`, v: 600 * nTr });
+    const imposte = imp.reduce((a, x) => a + x.v, 0);
+    const tot = onorario + sg + cassa + iva + vive + imposte;
+    return { righe, ore, onorario, sg, cassa, iva, vive, imp, imposte, tot, min: tot * 0.8, max: tot * 1.25 };
+  };
+})(ES);
+
 /* ---- normativa.js ---- */
 // Scheda «Normativa»: sintesi del D.P.R. 327/2001 (TUES) per l'uso quotidiano. Il testo completo è in guida/Normativa_Espropri.md.
 (function (ES) {
@@ -5451,6 +5940,7 @@ ${r.modifiche.length > 400 ? `<p class="mu">… e altre ${r.modifiche.length - 4
     const p = APP.pr();
     $('#hdr').innerHTML = `<select id="selp" title="Pratica aperta">${DB.pratiche.map(x => `<option value="${x.id}" ${p && x.id === p.id ? 'selected' : ''}>${E(x.nome)}</option>`).join('')}${DB.pratiche.length ? '' : '<option>Nessuna pratica</option>'}</select>
 <button id="hnew">＋ Nuova pratica</button><button id="hopen" title="Apri una pratica salvata su file (.json)">Apri file</button><button id="hsave" ${p ? '' : 'disabled'} title="Salva la pratica in un file da conservare o inviare">Salva su file</button>
+<button id="hprev" title="Preventivo spese pratica: passaggi, articoli di legge, spedizioni, notifiche, imposte e costo di massima (slegato dalle pratiche)">💶 Preventivo</button>
 ${FASC && p ? '<button id="hfasc" title="Apri la cartella del fascicolo">📁 Fascicolo</button>' : ''}
 ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati della pratica"><span>MOTHER FILE</span><button id="hmfe" title="Esporta il Mother File System (Excel con tutti i dati, da correggere e ricaricare)">⬇ Export</button><button id="hmfi" title="Ricarica il Mother File System corretto in Excel">⬆ Import</button>${DB.mfsPrima && DB.mfsPrima.id === p.id ? '<button id="hmfu" title="Annulla l\'ultima importazione del Mother File">↶</button>' : ''}</span>` : ''}<span class="mu" style="color:#fff;opacity:.8">${salvato ? '✓ salvato' : '… salvataggio'}</span>`;
   }
@@ -5469,6 +5959,7 @@ ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati del
     }
     if (b.id === 'hsave') { const p = APP.pr(); APP.scarica(san(p.nome) + '.esproprio.json', JSON.stringify({ tipo: 'ESPROPRI_SISTEM', v: 1, pratica: p }, null, 1), 'application/json'); }
     if (b.id === 'hfasc') FS.apri(FS.dirPratica(APP.pr()));
+    if (b.id === 'hprev') APP.preventivo();
     if (b.id === 'hmfe') APP.mfsEsporta(APP.pr());
     if (b.id === 'hmfi') APP.mfsImporta(APP.pr());
     if (b.id === 'hmfu') APP.mfsAnnulla(APP.pr());
@@ -5480,7 +5971,7 @@ ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati del
     const m = $('#main'), p = APP.pr();
     // La cartella di lavoro della pratica (anche se scelta su un altro PC) deve essere tra i percorsi ammessi
     if (FASC && p && p.cartella && APP._amm !== p.cartella) { APP._amm = p.cartella; window.desktop.fsAmmetti(p.cartella); }
-    if (!p && vista !== 'normativa' && vista !== 'ricerca') { m.innerHTML = `<div class="card vuoto"><h2>Benvenuto in ESPROPRI_SISTEM</h2><p>Gestione delle procedure di esproprio, asservimento e occupazione temporanea (D.P.R. 327/2001).</p><button class="p" id="hnew">＋ Crea la prima pratica</button></div>`; return; }
+    if (!p && vista !== 'normativa' && vista !== 'ricerca') { m.innerHTML = `<div class="card vuoto"><h2>Benvenuto in ESPROPRI_SISTEM</h2><p>Gestione delle procedure di esproprio, asservimento e occupazione temporanea (D.P.R. 327/2001).</p><div class="row" style="justify-content:center"><button class="p" id="hnew">＋ Crea la prima pratica</button><button id="hprev">💶 Preventivo spese di una pratica</button></div><p class="mu" style="margin-top:12px">Il preventivo aiuta a capire passaggi, articoli di legge e costi prima di accettare un incarico: non crea nessuna pratica.</p></div>`; return; }
     (APP.viste[vista] || APP.viste.pratica)(m, p);
   }
   APP.render = render;
@@ -5592,12 +6083,12 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
       }
       try { impDxf = { nome: f.nome, dxf: ES.dxf.leggi(buf), ruoli: {} }; impGeo = null; }
       catch (err) { toast('DXF non leggibile: ' + err.message, 6000); return; }
-      Object.keys(impDxf.dxf.layers).forEach(l => { impDxf.ruoli[l] = A.ruoloAuto(l); });
+      Object.keys(impDxf.dxf.layers).forEach(l => { impDxf.ruoli[l] = A.ruoloLayer(impDxf.dxf, l); });
       APP.render();
     };
     m.querySelector('#itab').onclick = async () => {
-      const [f] = await APP.scegliFile('.xlsx,.csv,.txt'); if (!f) return;
-      try { impTab = { nome: f.nome, dati: await ES.tab.leggi(f.nome, f.buf), foglio: 0 }; } catch (err) { toast(err.message, 6000); return; }
+      const [f] = await APP.scegliFile('.xlsx,.ods,.csv,.txt,.docx,.pdf'); if (!f) return;
+      try { impTab = { nome: f.nome, dati: /\.pdf$/i.test(f.nome) ? await APP.tabellaPdf(f.buf) : await ES.tab.leggi(f.nome, f.buf), foglio: 0 }; } catch (err) { toast(err.message, 6000); return; }
       APP.render();
     };
     if (impPdf) vistaPdf(m.querySelector('#ilay'), p);
@@ -5721,6 +6212,17 @@ ${k0 && (n > 1 || np) ? `<label class="chk"><input type="checkbox" id="ctut" che
     const L = window.pdfjsLib; if (!L) return null;
     if (!L.GlobalWorkerOptions.workerSrc) { const t = document.getElementById('pdfjs-worker'); if (t && t.textContent.length > 1000) L.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([t.textContent], { type: 'text/javascript' })); }
     return L;
+  };
+  // Elenco ditte in PDF (con testo, non scansionato): testo con posizioni → tabella
+  APP.tabellaPdf = async buf => {
+    const L = APP.pdfjs(); if (!L) throw new Error('lettura PDF non disponibile');
+    const doc = await L.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, pagine = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      pagine.push(tc.items.filter(t => String(t.str || '').trim() && Math.abs(t.transform[1]) < 1e-6).map(t => ({ x: t.transform[4], y: t.transform[5], w: t.width || 0, h: t.height || Math.hypot(t.transform[2], t.transform[3]), t: t.str })));
+    }
+    if (!pagine.some(p => p.length)) throw new Error('il PDF non contiene testo (è una scansione): serve l\'Excel o un PDF esportato da Word/Excel');
+    return ES.tab.pdfTabella(pagine, ES.cat.CAMPI);
   };
   // ---- OCR (tesseract.js incluso nella pagina): numeri di particella disegnati, non scritti come testo ----
   APP.ocr = async () => {
@@ -5999,13 +6501,13 @@ ${impPdf.mappaImg ? `<div class="ban" style="margin-top:10px">🔎 <b>Numeri del
 
   function vistaLayer(el, p) {
     const L = Object.keys(impDxf.dxf.layers).sort(U.cmp);
-    const opt = impDxf.opt = impDxf.opt || { fg: '', comune: p.ente.comune || '', fgMap: false, sottrai: true, scheggia: 0.5, sostituisci: !p.geo };
+    const opt = impDxf.opt = impDxf.opt || { fg: '', comune: p.ente.comune || '', fgMap: false, sottrai: true, scheggia: 0.5, sostituisci: !p.geo, unita: ES.dxf.fattoreMetri(impDxf.dxf) };
     el.innerHTML = `<h3>Layer del disegno</h3><div class="tw" style="max-height:40vh"><table class="t"><thead><tr><th>Layer</th><th class="n">Linee</th><th class="n">Chiuse</th><th class="n">Testi</th><th>Uso nel programma</th></tr></thead><tbody>
-${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}</td><td class="n">${x.poli}</td><td class="n">${x.chiuse}</td><td class="n">${x.testi}</td><td><select data-ly="${E(l)}">${Object.entries(A.RUOLI).map(([k, v]) => `<option value="${k}" ${impDxf.ruoli[l] === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`; }).join('')}
+${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento ? ' <span class="tag t-wa" title="Nel CAD il layer è spento o congelato: non si usa, a meno di sceglierne l\'uso">spento</span>' : ''}</td><td class="n">${x.poli}</td><td class="n">${x.chiuse}</td><td class="n">${x.testi}</td><td><select data-ly="${E(l)}">${Object.entries(A.RUOLI).map(([k, v]) => `<option value="${k}" ${impDxf.ruoli[l] === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`; }).join('')}
 </tbody></table></div>
 <div class="g" style="margin-top:10px"><label>Foglio (se le etichette non lo indicano)<input id="ifg" value="${E(opt.fg)}"></label><label>Comune catastale<input id="icom" value="${E(opt.comune)}"></label>
 <label>Scarta schegge sotto (mq)<input id="isch" value="${opt.scheggia}"></label>
-<label>Unità del disegno<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+<label>Unità del disegno<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri'], ['0.3048', 'piedi'], ['0.0254', 'pollici']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
 <label class="chk"><input type="checkbox" id="ifm" ${opt.fgMap ? 'checked' : ''}> Etichette «1/100» = foglio/mappale</label>
 <label class="chk"><input type="checkbox" id="isot" ${opt.sottrai ? 'checked' : ''}> Togli le sovrapposizioni tra tipi</label>
 <label class="chk"><input type="checkbox" id="isost" ${opt.sostituisci ? 'checked' : ''}> Sostituisci il disegno già importato</label></div>
@@ -7418,6 +7920,123 @@ ${scelta(parts, o, 'g')}
     };
     const $ = s => document.querySelector(s);
     disegna();
+  };
+})();
+
+/* ---- prevui.js ---- */
+// ESPROPRI_SISTEM · finestra «Preventivo spese pratica»: slegata dalle pratiche, si apre dal menu in alto e dalla
+// pagina iniziale. Si scelgono procedura e passaggi chiesti dall'ente, si vedono ore, spese vive, imposte e il costo
+// di massima; si stampa o si esporta in Excel. I dati restano nel programma (ultima stima fatta).
+(function () {
+  'use strict';
+  const U = ES.U, E = U.esc, P = ES.prev, APP = window.APP;
+  const CH = 'espropri-preventivo';
+  const carica = () => { try { const o = JSON.parse(localStorage.getItem(CH) || 'null'); if (o && o.proc) return Object.assign(P.nuovo(), o); } catch (e) { /* niente */ } return P.nuovo(); };
+  const salva = s => { try { localStorage.setItem(CH, JSON.stringify(s)); } catch (e) { /* niente */ } };
+  const eur = v => U.fmt(v, 2) + ' €';
+  const BASE = { pratica: 'a pratica', ditta: 'per ditta', intest: 'per intestatario', part: 'per particella' };
+
+  function corpo(s) {
+    const R = P.calcola(s), gruppi = [...new Set(P.VOCI.map(v => v.g))];
+    const riga = v => {
+      const on = P.attivo(s, v), r = R.righe.find(x => x.k === v.k);
+      const q = s.qta[v.k] != null && s.qta[v.k] !== '' ? s.qta[v.k] : P.qtaBase(s, v), o = s.ore[v.k] != null && s.ore[v.k] !== '' ? s.ore[v.k] : v.ore;
+      const spU = (v.sp || []).reduce((a, x) => a + P.costo(s, x === 'com' ? s.mezzoCom : x === 'not' ? s.mezzoNot : x), 0);
+      return `<tr class="${on ? '' : 'pv-off'}"><td><input type="checkbox" data-ps="${v.k}" ${on ? 'checked' : ''}></td>
+<td><b>${E(v.nome)}</b>${v.art ? ` <span class="tag">${E(v.art)}</span>` : ''}${P.proposto(s, v) ? '' : ' <span class="mu" style="font-size:11px">facoltativo</span>'}${v.nota ? `<div class="mu" style="font-size:11.5px">${E(v.nota)}</div>` : ''}</td>
+<td class="mu" style="font-size:12px;white-space:nowrap">${BASE[v.base]}</td>
+<td class="n"><input data-pq="${v.k}" value="${E(q)}" style="width:58px" ${on ? '' : 'disabled'}></td>
+<td class="n"><input data-po="${v.k}" value="${E(o)}" style="width:52px" ${on ? '' : 'disabled'}></td>
+<td class="n">${spU ? eur(spU) : '–'}</td><td class="n"><b>${r ? eur(r.ore * P.costo(s, 'tariffa') + r.spese) : ''}</b></td></tr>`;
+    };
+    return `<div class="pv dlg-ampio">
+<p class="mu" style="margin-top:0">Per capire il lavoro e dare all'ente un costo di massima: scegli la procedura, spunta i passaggi che l'ente chiede e indica quante ditte, intestatari e particelle ci sono. I valori unitari sono <b>indicativi</b> e modificabili (tariffe postali, diritti e tributi vanno verificati).</p>
+<h3>1 · Procedura</h3>
+<div class="pv-proc">${Object.entries(P.PROCEDURE).map(([k, x]) => `<label class="pv-p ${s.proc === k ? 'on' : ''}"><input type="radio" name="pvp" value="${k}" ${s.proc === k ? 'checked' : ''}><b>${E(x.nome)}</b><span class="tag">${E(x.art)}</span><small>${E(x.desc)}</small></label>`).join('')}</div>
+<div class="g" style="margin-top:10px">
+<label>Ditte<input data-pn="ditte" type="number" min="0" value="${E(s.ditte)}"></label>
+<label>Intestatari (destinatari delle comunicazioni)<input data-pn="intest" type="number" min="0" value="${E(s.intest)}"></label>
+<label>Particelle<input data-pn="part" type="number" min="0" value="${E(s.part)}"></label>
+<label>Comunicazioni (artt. 11, 16, 17) con<select data-pn="mezzoCom">${Object.entries(P.MEZZI).map(([k, t]) => `<option value="${k}" ${s.mezzoCom === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+<label>Notifiche formali (indennità, decreto) con<select data-pn="mezzoNot">${Object.entries(P.MEZZI).map(([k, t]) => `<option value="${k}" ${s.mezzoNot === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+</div>
+${s.intest > 50 ? '<div class="ban">Più di 50 destinatari: gli avvisi degli artt. 11 e 16 si possono fare con avviso pubblico (quotidiano, albo, sito), proposto tra i passaggi.</div>' : ''}
+<h3>2 · Passaggi e articoli</h3>
+<div class="tw" style="max-height:none"><table class="t pv-t"><thead><tr><th></th><th>Passaggio</th><th>Quantità</th><th class="n">N.</th><th class="n">Ore/unità</th><th class="n">Spese/unità</th><th class="n">Totale</th></tr></thead><tbody>
+${gruppi.map(g => `<tr class="pv-g"><td colspan="7">${E(g)}</td></tr>` + P.VOCI.filter(v => v.g === g).map(riga).join('')).join('')}
+<tr class="pv-g"><td colspan="7">Altre voci</td></tr>
+${(s.extra || []).map((x, i) => `<tr><td><button type="button" class="s d" data-pxd="${i}" title="Togli">✕</button></td><td><input data-px="${i}" data-c="nome" value="${E(x.nome || '')}" placeholder="es. Relazione di stima per la commissione" style="width:100%"></td><td class="mu" style="font-size:12px">a pratica</td><td class="n"><input data-px="${i}" data-c="q" value="${E(x.q ?? 1)}" style="width:58px"></td><td class="n"><input data-px="${i}" data-c="ore" value="${E(x.ore ?? 0)}" style="width:52px"></td><td class="n"><input data-px="${i}" data-c="sp" value="${E(x.sp ?? 0)}" style="width:70px"></td><td class="n"><b>${eur((+x.q || 0) * ((+x.ore || 0) * P.costo(s, 'tariffa') + (+x.sp || 0)))}</b></td></tr>`).join('')}
+<tr><td></td><td colspan="6"><button type="button" class="s" data-pxa>＋ Aggiungi una voce</button></td></tr>
+</tbody></table></div>
+<h3>3 · Imposte sui trasferimenti</h3>
+<div class="g"><label class="f">Regime<select data-pn="regime">${Object.entries(P.REGIMI).map(([k, t]) => `<option value="${k}" ${s.regime === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+${s.regime === 'ordinario' ? `<label>Indennità complessive stimate (€)<input data-pn="valore" type="number" min="0" value="${E(s.valore || 0)}"></label>` : ''}</div>
+${['occ49'].includes(s.proc) ? '<p class="mu">L\'occupazione temporanea non trasferisce la proprietà: niente imposte di trasferimento.</p>' : ''}
+<details style="margin-top:12px"><summary><b>Costi unitari</b> <span class="mu">(tariffa oraria, poste, notifiche, tributi, percentuali)</span></summary>
+<div class="g" style="margin-top:8px">${Object.entries(P.COSTI).map(([k, c]) => `<label>${E(c.t)} (${E(c.u)})<input data-pc="${k}" type="number" step="any" value="${E(P.costo(s, k))}"></label>`).join('')}</div>
+<div class="row"><button type="button" class="s" data-pcr>Rimetti i valori predefiniti</button></div></details>
+<h3>4 · Riepilogo</h3>
+<div class="kpi"><div><small>Ore di lavoro</small><b>${U.fmt(R.ore, 1)} h</b></div><div><small>Onorario tecnico</small><b>${eur(R.onorario)}</b></div><div><small>Spese vive</small><b>${eur(R.vive)}</b></div><div><small>Imposte</small><b>${eur(R.imposte)}</b></div><div style="border-color:var(--ac)"><small>Totale di massima</small><b>${eur(R.tot)}</b></div></div>
+<table class="t pv-r"><tbody>
+<tr><td>Onorario: ${U.fmt(R.ore, 1)} ore × ${eur(P.costo(s, 'tariffa'))}</td><td class="n">${eur(R.onorario)}</td></tr>
+<tr><td>Spese generali ${U.fmt(P.costo(s, 'sg'), 0)}%</td><td class="n">${eur(R.sg)}</td></tr>
+<tr><td>Cassa di previdenza ${U.fmt(P.costo(s, 'cassa'), 0)}%</td><td class="n">${eur(R.cassa)}</td></tr>
+<tr><td>IVA ${U.fmt(P.costo(s, 'iva'), 0)}%</td><td class="n">${eur(R.iva)}</td></tr>
+<tr><td>Spese vive (comunicazioni, notifiche, pubblicazioni, visure, tributi, testimoni)</td><td class="n">${eur(R.vive)}</td></tr>
+${R.imp.map(x => `<tr><td>${E(x.t)}</td><td class="n">${eur(x.v)}</td></tr>`).join('')}
+<tr class="pv-tot"><td>Totale</td><td class="n">${eur(R.tot)}</td></tr>
+<tr><td class="mu">Forbice prudente (−20% / +25%)</td><td class="n mu">${eur(R.min)} – ${eur(R.max)}</td></tr>
+</tbody></table>
+<p class="mu" style="font-size:12px">Esclusi: le indennità da pagare ai proprietari, eventuali contenziosi (opposizione alla stima, art. 54), compensi notarili se l'ente non roga in proprio.</p>
+</div>`;
+  }
+
+  // Elenco ordinato di cosa fare, con articoli e termini (per la stampa)
+  const stampa = s => {
+    const R = P.calcola(s), pr = P.PROCEDURE[s.proc];
+    return `<div style="font-family:Arial,sans-serif;font-size:10.5pt;color:#111;padding:8mm">
+<h2 style="margin:0 0 4px">Preventivo spese della pratica espropriativa</h2>
+<p style="margin:0 0 10px;color:#555">${E(pr.nome)} (${E(pr.art)}) · ${s.ditte} ditte · ${s.intest} intestatari · ${s.part} particelle · ${U.dataIt(U.oggi())}</p>
+<table style="width:100%;border-collapse:collapse" border="1" cellpadding="4"><thead style="background:#eef"><tr><th align="left">Passaggio</th><th>Articolo</th><th>N.</th><th>Ore</th><th>Spese vive</th><th>Totale</th></tr></thead><tbody>
+${R.righe.map(r => `<tr><td>${E(r.nome)}${r.nota ? `<br><small style="color:#555">${E(r.nota)}</small>` : ''}</td><td align="center">${E(r.art)}</td><td align="right">${U.fmt(r.q, 0)}</td><td align="right">${U.fmt(r.ore, 1)}</td><td align="right">${eur(r.spese)}</td><td align="right">${eur(r.ore * P.costo(s, 'tariffa') + r.spese)}</td></tr>`).join('')}
+</tbody></table>
+<table style="width:60%;margin:12px 0 0 auto;border-collapse:collapse" cellpadding="3">
+<tr><td>Onorario (${U.fmt(R.ore, 1)} h × ${eur(P.costo(s, 'tariffa'))})</td><td align="right">${eur(R.onorario)}</td></tr><tr><td>Spese generali</td><td align="right">${eur(R.sg)}</td></tr><tr><td>Cassa</td><td align="right">${eur(R.cassa)}</td></tr><tr><td>IVA</td><td align="right">${eur(R.iva)}</td></tr><tr><td>Spese vive</td><td align="right">${eur(R.vive)}</td></tr>
+${R.imp.map(x => `<tr><td>${E(x.t)}</td><td align="right">${eur(x.v)}</td></tr>`).join('')}
+<tr style="font-weight:bold;border-top:2px solid #111"><td>Totale di massima</td><td align="right">${eur(R.tot)}</td></tr><tr><td style="color:#555">Forbice prudente</td><td align="right" style="color:#555">${eur(R.min)} – ${eur(R.max)}</td></tr></table>
+<p style="color:#555;font-size:9pt;margin-top:14px">Stima di massima con valori unitari indicativi; esclusi indennità ai proprietari, contenzioso e compensi notarili.</p></div>`;
+  };
+
+  APP.preventivo = async () => {
+    const s = carica();
+    let occupato = false;
+    // ridisegno rimandato: il «change» può arrivare mentre la casella perde il fuoco durante un altro ridisegno
+    const ridisegna = b => { if (occupato) return; occupato = true; setTimeout(() => { const y = b.scrollTop; b.innerHTML = corpo(s); b.scrollTop = y; collega(b); salva(s); occupato = false; }, 0); };
+    const collega = b => {
+      b.querySelectorAll('[name=pvp]').forEach(r => r.onchange = () => { s.proc = r.value; s.sel = {}; ridisegna(b); });
+      b.querySelectorAll('[data-pn]').forEach(i => i.onchange = () => { const k = i.dataset.pn; s[k] = i.type === 'number' ? Math.max(0, +i.value || 0) : i.value; ridisegna(b); });
+      b.querySelectorAll('[data-ps]').forEach(c => c.onchange = () => { s.sel[c.dataset.ps] = c.checked; ridisegna(b); });
+      b.querySelectorAll('[data-pq]').forEach(i => i.onchange = () => { s.qta[i.dataset.pq] = i.value.trim() === '' ? '' : U.num(i.value); ridisegna(b); });
+      b.querySelectorAll('[data-po]').forEach(i => i.onchange = () => { s.ore[i.dataset.po] = i.value.trim() === '' ? '' : U.num(i.value); ridisegna(b); });
+      b.querySelectorAll('[data-pc]').forEach(i => i.onchange = () => { s.costi[i.dataset.pc] = i.value === '' ? '' : U.num(i.value); ridisegna(b); });
+      b.querySelectorAll('[data-px]').forEach(i => i.onchange = () => { const x = s.extra[+i.dataset.px]; x[i.dataset.c] = i.dataset.c === 'nome' ? i.value : U.num(i.value); ridisegna(b); });
+      b.querySelectorAll('[data-pxd]').forEach(x => x.onclick = () => { s.extra.splice(+x.dataset.pxd, 1); ridisegna(b); });
+      const add = b.querySelector('[data-pxa]'); if (add) add.onclick = () => { s.extra.push({ nome: '', q: 1, ore: 1, sp: 0 }); ridisegna(b); };
+      const cr = b.querySelector('[data-pcr]'); if (cr) cr.onclick = () => { s.costi = {}; ridisegna(b); };
+      // Invio in una casella: conferma il valore senza chiudere la finestra
+      b.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('input')) { e.preventDefault(); e.target.blur(); } };
+    };
+    const r = await APP.dlg('💶 Preventivo spese pratica', corpo(s), [{ t: 'Azzera', v: 'zero' }, { t: 'Excel', v: 'xlsx' }, { t: 'Stampa / PDF', v: 'stampa' }, { t: 'Chiudi', v: '', p: true }], collega);
+    if (r === 'zero') { if (await APP.conferma('Ricominciare il preventivo con i valori predefiniti?', 'Azzera')) salva(P.nuovo()); return APP.preventivo(); }
+    if (r === 'stampa') { document.getElementById('print').innerHTML = stampa(s); window.print(); return; }
+    if (r === 'xlsx') {
+      const R = P.calcola(s), t = P.costo(s, 'tariffa');
+      const righe = [['Passaggio', 'Articolo', 'Quantità', 'Ore per unità', 'Ore', 'Spese vive', 'Totale (€)']]
+        .concat(R.righe.map(x => [x.nome, x.art, x.q, x.oreU, x.ore, x.spese, Math.round((x.ore * t + x.spese) * 100) / 100]))
+        .concat([[], ['Onorario', '', '', '', R.ore, '', R.onorario], ['Spese generali', '', '', '', '', '', R.sg], ['Cassa', '', '', '', '', '', R.cassa], ['IVA', '', '', '', '', '', R.iva], ['Spese vive', '', '', '', '', '', R.vive]])
+        .concat(R.imp.map(x => [x.t, '', '', '', '', '', x.v])).concat([['TOTALE DI MASSIMA', '', '', '', '', '', R.tot], ['Forbice prudente', '', '', '', '', '', U.fmt(R.min, 2) + ' – ' + U.fmt(R.max, 2)]]);
+      APP.scarica('Preventivo spese pratica (' + U.oggi() + ').xlsx', ES.office.xlsx([{ nome: 'Preventivo', righe, larghezze: [62, 22, 10, 12, 10, 14, 14] }]));
+    }
   };
 })();
 

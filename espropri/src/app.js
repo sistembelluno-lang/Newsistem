@@ -176,6 +176,7 @@ ${r.modifiche.length > 400 ? `<p class="mu">… e altre ${r.modifiche.length - 4
     const p = APP.pr();
     $('#hdr').innerHTML = `<select id="selp" title="Pratica aperta">${DB.pratiche.map(x => `<option value="${x.id}" ${p && x.id === p.id ? 'selected' : ''}>${E(x.nome)}</option>`).join('')}${DB.pratiche.length ? '' : '<option>Nessuna pratica</option>'}</select>
 <button id="hnew">＋ Nuova pratica</button><button id="hopen" title="Apri una pratica salvata su file (.json)">Apri file</button><button id="hsave" ${p ? '' : 'disabled'} title="Salva la pratica in un file da conservare o inviare">Salva su file</button>
+<button id="hprev" title="Preventivo spese pratica: passaggi, articoli di legge, spedizioni, notifiche, imposte e costo di massima (slegato dalle pratiche)">💶 Preventivo</button>
 ${FASC && p ? '<button id="hfasc" title="Apri la cartella del fascicolo">📁 Fascicolo</button>' : ''}
 ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati della pratica"><span>MOTHER FILE</span><button id="hmfe" title="Esporta il Mother File System (Excel con tutti i dati, da correggere e ricaricare)">⬇ Export</button><button id="hmfi" title="Ricarica il Mother File System corretto in Excel">⬆ Import</button>${DB.mfsPrima && DB.mfsPrima.id === p.id ? '<button id="hmfu" title="Annulla l\'ultima importazione del Mother File">↶</button>' : ''}</span>` : ''}<span class="mu" style="color:#fff;opacity:.8">${salvato ? '✓ salvato' : '… salvataggio'}</span>`;
   }
@@ -194,6 +195,7 @@ ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati del
     }
     if (b.id === 'hsave') { const p = APP.pr(); APP.scarica(san(p.nome) + '.esproprio.json', JSON.stringify({ tipo: 'ESPROPRI_SISTEM', v: 1, pratica: p }, null, 1), 'application/json'); }
     if (b.id === 'hfasc') FS.apri(FS.dirPratica(APP.pr()));
+    if (b.id === 'hprev') APP.preventivo();
     if (b.id === 'hmfe') APP.mfsEsporta(APP.pr());
     if (b.id === 'hmfi') APP.mfsImporta(APP.pr());
     if (b.id === 'hmfu') APP.mfsAnnulla(APP.pr());
@@ -205,7 +207,7 @@ ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati del
     const m = $('#main'), p = APP.pr();
     // La cartella di lavoro della pratica (anche se scelta su un altro PC) deve essere tra i percorsi ammessi
     if (FASC && p && p.cartella && APP._amm !== p.cartella) { APP._amm = p.cartella; window.desktop.fsAmmetti(p.cartella); }
-    if (!p && vista !== 'normativa' && vista !== 'ricerca') { m.innerHTML = `<div class="card vuoto"><h2>Benvenuto in ESPROPRI_SISTEM</h2><p>Gestione delle procedure di esproprio, asservimento e occupazione temporanea (D.P.R. 327/2001).</p><button class="p" id="hnew">＋ Crea la prima pratica</button></div>`; return; }
+    if (!p && vista !== 'normativa' && vista !== 'ricerca') { m.innerHTML = `<div class="card vuoto"><h2>Benvenuto in ESPROPRI_SISTEM</h2><p>Gestione delle procedure di esproprio, asservimento e occupazione temporanea (D.P.R. 327/2001).</p><div class="row" style="justify-content:center"><button class="p" id="hnew">＋ Crea la prima pratica</button><button id="hprev">💶 Preventivo spese di una pratica</button></div><p class="mu" style="margin-top:12px">Il preventivo aiuta a capire passaggi, articoli di legge e costi prima di accettare un incarico: non crea nessuna pratica.</p></div>`; return; }
     (APP.viste[vista] || APP.viste.pratica)(m, p);
   }
   APP.render = render;
@@ -317,12 +319,12 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
       }
       try { impDxf = { nome: f.nome, dxf: ES.dxf.leggi(buf), ruoli: {} }; impGeo = null; }
       catch (err) { toast('DXF non leggibile: ' + err.message, 6000); return; }
-      Object.keys(impDxf.dxf.layers).forEach(l => { impDxf.ruoli[l] = A.ruoloAuto(l); });
+      Object.keys(impDxf.dxf.layers).forEach(l => { impDxf.ruoli[l] = A.ruoloLayer(impDxf.dxf, l); });
       APP.render();
     };
     m.querySelector('#itab').onclick = async () => {
-      const [f] = await APP.scegliFile('.xlsx,.csv,.txt'); if (!f) return;
-      try { impTab = { nome: f.nome, dati: await ES.tab.leggi(f.nome, f.buf), foglio: 0 }; } catch (err) { toast(err.message, 6000); return; }
+      const [f] = await APP.scegliFile('.xlsx,.ods,.csv,.txt,.docx,.pdf'); if (!f) return;
+      try { impTab = { nome: f.nome, dati: /\.pdf$/i.test(f.nome) ? await APP.tabellaPdf(f.buf) : await ES.tab.leggi(f.nome, f.buf), foglio: 0 }; } catch (err) { toast(err.message, 6000); return; }
       APP.render();
     };
     if (impPdf) vistaPdf(m.querySelector('#ilay'), p);
@@ -446,6 +448,17 @@ ${k0 && (n > 1 || np) ? `<label class="chk"><input type="checkbox" id="ctut" che
     const L = window.pdfjsLib; if (!L) return null;
     if (!L.GlobalWorkerOptions.workerSrc) { const t = document.getElementById('pdfjs-worker'); if (t && t.textContent.length > 1000) L.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([t.textContent], { type: 'text/javascript' })); }
     return L;
+  };
+  // Elenco ditte in PDF (con testo, non scansionato): testo con posizioni → tabella
+  APP.tabellaPdf = async buf => {
+    const L = APP.pdfjs(); if (!L) throw new Error('lettura PDF non disponibile');
+    const doc = await L.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise, pagine = [];
+    for (let n = 1; n <= doc.numPages; n++) {
+      const tc = await (await doc.getPage(n)).getTextContent();
+      pagine.push(tc.items.filter(t => String(t.str || '').trim() && Math.abs(t.transform[1]) < 1e-6).map(t => ({ x: t.transform[4], y: t.transform[5], w: t.width || 0, h: t.height || Math.hypot(t.transform[2], t.transform[3]), t: t.str })));
+    }
+    if (!pagine.some(p => p.length)) throw new Error('il PDF non contiene testo (è una scansione): serve l\'Excel o un PDF esportato da Word/Excel');
+    return ES.tab.pdfTabella(pagine, ES.cat.CAMPI);
   };
   // ---- OCR (tesseract.js incluso nella pagina): numeri di particella disegnati, non scritti come testo ----
   APP.ocr = async () => {
@@ -724,13 +737,13 @@ ${impPdf.mappaImg ? `<div class="ban" style="margin-top:10px">🔎 <b>Numeri del
 
   function vistaLayer(el, p) {
     const L = Object.keys(impDxf.dxf.layers).sort(U.cmp);
-    const opt = impDxf.opt = impDxf.opt || { fg: '', comune: p.ente.comune || '', fgMap: false, sottrai: true, scheggia: 0.5, sostituisci: !p.geo };
+    const opt = impDxf.opt = impDxf.opt || { fg: '', comune: p.ente.comune || '', fgMap: false, sottrai: true, scheggia: 0.5, sostituisci: !p.geo, unita: ES.dxf.fattoreMetri(impDxf.dxf) };
     el.innerHTML = `<h3>Layer del disegno</h3><div class="tw" style="max-height:40vh"><table class="t"><thead><tr><th>Layer</th><th class="n">Linee</th><th class="n">Chiuse</th><th class="n">Testi</th><th>Uso nel programma</th></tr></thead><tbody>
-${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}</td><td class="n">${x.poli}</td><td class="n">${x.chiuse}</td><td class="n">${x.testi}</td><td><select data-ly="${E(l)}">${Object.entries(A.RUOLI).map(([k, v]) => `<option value="${k}" ${impDxf.ruoli[l] === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`; }).join('')}
+${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento ? ' <span class="tag t-wa" title="Nel CAD il layer è spento o congelato: non si usa, a meno di sceglierne l\'uso">spento</span>' : ''}</td><td class="n">${x.poli}</td><td class="n">${x.chiuse}</td><td class="n">${x.testi}</td><td><select data-ly="${E(l)}">${Object.entries(A.RUOLI).map(([k, v]) => `<option value="${k}" ${impDxf.ruoli[l] === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td></tr>`; }).join('')}
 </tbody></table></div>
 <div class="g" style="margin-top:10px"><label>Foglio (se le etichette non lo indicano)<input id="ifg" value="${E(opt.fg)}"></label><label>Comune catastale<input id="icom" value="${E(opt.comune)}"></label>
 <label>Scarta schegge sotto (mq)<input id="isch" value="${opt.scheggia}"></label>
-<label>Unità del disegno<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+<label>Unità del disegno<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri'], ['0.3048', 'piedi'], ['0.0254', 'pollici']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
 <label class="chk"><input type="checkbox" id="ifm" ${opt.fgMap ? 'checked' : ''}> Etichette «1/100» = foglio/mappale</label>
 <label class="chk"><input type="checkbox" id="isot" ${opt.sottrai ? 'checked' : ''}> Togli le sovrapposizioni tra tipi</label>
 <label class="chk"><input type="checkbox" id="isost" ${opt.sostituisci ? 'checked' : ''}> Sostituisci il disegno già importato</label></div>
