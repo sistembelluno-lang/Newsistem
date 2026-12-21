@@ -544,10 +544,57 @@ ${k0 && (n > 1 || np) ? `<label class="chk"><input type="checkbox" id="ctut" che
     });
     // della stessa parola letta nei due versi si tiene la lettura più sicura
     const meglio = new Map(); out.forEach(o => { if (o.gruppo == null) return; const m = meglio.get(o.gruppo); if (!m || o.c > m.c) meglio.set(o.gruppo, o); });
+    // ma su una mappa i numeri si leggono quasi tutti nello stesso verso (dal basso o da destra): un numero capovolto
+    // si legge come un altro numero (865 → 598). Il verso prevalente delle letture sicure decide i casi incerti.
+    const dir = o => [Math.cos(o.rot * Math.PI / 180), Math.sin(o.rot * Math.PI / 180)];
+    let vx = 0, vy = 0, nv = 0;
+    meglio.forEach(o => { if (o.c < 85 || o.t.length < 2) return; const [a, b] = dir(o); vx += a; vy += b; nv++; });
+    const forza = nv >= 5 ? Math.hypot(vx, vy) / nv : 0, tolleranza = forza > 0.8 ? 40 : 20;
+    if (forza > 0.6) out.forEach(o => {
+      if (o.gruppo == null) return; const m = meglio.get(o.gruppo); if (m === o) return;
+      const [a, b] = dir(o), [a2, b2] = dir(m);
+      if (!(a * vx + b * vy > 0 && a2 * vx + b2 * vy <= 0)) return;
+      if (o.c >= m.c - tolleranza) meglio.set(o.gruppo, o);
+      // verso prevalente netto: con lo stesso numero di cifre vince la lettura nel verso giusto (fiducia ridotta)
+      else if (forza > 0.8 && o.t.length === m.t.length) { o.c = Math.max(o.c, Math.min(60, m.c)); meglio.set(o.gruppo, o); }
+    });
     return out.filter(o => o.gruppo == null || meglio.get(o.gruppo) === o);
   };
   // Lettura dei numeri della mappa a immagine: dalla mappa senza i colori sopra (se il PDF la contiene a righe di pixel)
   // e dalla pagina disegnata; i doppioni si tolgono, i numeri che coincidono con testi del PDF pure.
+  // Le immagini della pagina (le mappe catastali raster) disegnate da sole, senza linee, aree e scritte vettoriali.
+  // null se le immagini coprono meno di un terzo della zona o non si possono ricostruire.
+  APP.soloImmagini = async (pg, pagina, W, H, sc, z) => {
+    const I = (pagina.immagini || []).filter(im => im.id && im.m);
+    const za = (z[2] - z[0]) * (z[3] - z[1]), cop = I.reduce((t, im) => { const b = im.b, w = Math.min(b[2], z[2]) - Math.max(b[0], z[0]), h = Math.min(b[3], z[3]) - Math.max(b[1], z[1]); return t + (w > 0 && h > 0 ? w * h : 0); }, 0);
+    if (!I.length || cop < za * 0.33) return null;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+    // composizione di trasformazioni: per(A, B) applica prima B e poi A
+    const per = (A, B) => [A[0] * B[0] + A[2] * B[1], A[1] * B[0] + A[3] * B[1], A[0] * B[2] + A[2] * B[3], A[1] * B[2] + A[3] * B[3], A[0] * B[4] + A[2] * B[5] + A[4], A[1] * B[4] + A[3] * B[5] + A[5]];
+    const T = [sc, 0, 0, -sc, -z[0] * sc, z[3] * sc];
+    let n = 0;
+    for (const im of I) {
+      let o = null; try { o = /^g_/.test(im.id) ? pg.commonObjs.get(im.id) : pg.objs.get(im.id); } catch (e) { o = null; }
+      if (!o || !o.width || !o.height) continue;
+      let src = o.bitmap || null;
+      if (!src && o.data) {
+        // pixel grezzi: 1 = bianco/nero 1 bit, 2 = RGB, 3 = RGBA
+        const c2 = document.createElement('canvas'); c2.width = o.width; c2.height = o.height;
+        const id = c2.getContext('2d').createImageData(o.width, o.height), dd = id.data, s0 = o.data;
+        if (o.kind === 3) dd.set(s0.subarray(0, dd.length));
+        else if (o.kind === 2) for (let i = 0, j = 0; j < dd.length; i += 3, j += 4) { dd[j] = s0[i]; dd[j + 1] = s0[i + 1]; dd[j + 2] = s0[i + 2]; dd[j + 3] = 255; }
+        else if (o.kind === 1) { const rb = (o.width + 7) >> 3; for (let y = 0; y < o.height; y++) for (let x = 0; x < o.width; x++) { const v = (s0[y * rb + (x >> 3)] >> (7 - (x & 7))) & 1 ? 255 : 0, j = (y * o.width + x) * 4; dd[j] = dd[j + 1] = dd[j + 2] = v; dd[j + 3] = 255; } }
+        else continue;
+        c2.getContext('2d').putImageData(id, 0, 0); src = c2;
+      }
+      if (!src) continue;
+      const M = per(T, per(im.m, [1 / o.width, 0, 0, -1 / o.height, 0, 1]));
+      cx.setTransform(M[0], M[1], M[2], M[3], M[4], M[5]); cx.drawImage(src, 0, 0); n++;
+    }
+    cx.setTransform(1, 0, 0, 1, 0, 0);
+    return n ? cx : null;
+  };
   async function ocrPdf(el) {
     const pagina = impPdf.r.pagine[impPdf.pag], P = ES.pdfv, stato = t => { const s2 = document.getElementById('pocrst'); if (s2) s2.textContent = t; };
     try {
@@ -578,13 +625,16 @@ ${k0 && (n > 1 || np) ? `<label class="chk"><input type="checkbox" id="ctut" che
         const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.translate(-z[0] * sc, -(base.height - z[3]) * sc);
         stato('Disegno della pagina per la lettura…');
         await pg.render({ canvasContext: cx, viewport: pg.getViewport({ scale: sc }) }).promise;
+        // Mappa catastale come immagine sotto il disegno: si legge l'immagine da sola, senza le aree colorate sopra
+        // (una fascia d'esproprio piena nasconderebbe i confini delle particelle che attraversa)
+        const soloImm = await APP.soloImmagini(pg, pagina, cv.width, cv.height, sc, z);
         // solo i segni scuri (nero e grigio scuro): i numeri di particella; via colori, retini e numeri di piano colorati
-        const W = cv.width, H = cv.height, im = cx.getImageData(0, 0, W, H), d = im.data, mask = new Uint8Array(W * H);
+        const W = cv.width, H = cv.height, im = (soloImm || cx).getImageData(0, 0, W, H), d = im.data, mask = new Uint8Array(W * H);
         for (let i = 0, j = 0; i < d.length; i += 4, j++) { const R = d[i], G2 = d[i + 1], B = d[i + 2], scuro = R < 120 && G2 < 120 && B < 120 && Math.max(R, G2, B) - Math.min(R, G2, B) < 45; d[i] = d[i + 1] = d[i + 2] = scuro ? 0 : 255; d[i + 3] = 255; if (scuro) mask[(H - (j / W | 0) - 1) * W + (j % W)] = 1; }
         const bn = document.createElement('canvas'); bn.width = W; bn.height = H; bn.getContext('2d').putImageData(im, 0, 0);
         // confini dalla pagina disegnata solo se il PDF non ha già le linee vettoriali delle particelle
         const lineeVett = pagina.poli.filter(q => !q.area && /nero|grigio/.test(P.nomeColore(q.colore)) && q.pts.some((v2, i) => i && Math.abs(v2[0] - q.pts[i - 1][0]) > 0.5 && Math.abs(v2[1] - q.pts[i - 1][1]) > 0.5)).length;
-        if (!mr && lineeVett < 300) pagina._mr = { px: 1 / sc, x0: z[0], y0: z[1], W, H, mask };
+        if (!mr && (lineeVett < 300 || soloImm)) pagina._mr = { px: 1 / sc, x0: z[0], y0: z[1], W, H, mask };
         const aP = (x, y) => [z[0] + x / sc, z[3] - y / sc];
         // mappa a immagine (non a righe di pixel): stessa lettura parola per parola sulla pagina disegnata
         if (!mr && pagina._mr) { stato('Ricerca dei numeri nella mappa…'); tutti = tutti.concat(await APP.ocrParole(pagina._mr, ES.pdfv.paroleRaster(pagina._mr), f => stato('Lettura dei numeri dalla mappa… ' + Math.round(f * 100) + '%'))); }

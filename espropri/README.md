@@ -79,6 +79,10 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
+   **Novità 1.20.1**: mappe catastali PDF fatte di immagini con legenda e titoli trasformati in disegno: la fascia
+   grigia senza legenda è proposta come esproprio, il riquadro della legenda non è più preso per un'area, le particelle
+   si ricostruiscono dall'immagine sola (la fascia sopra non nasconde più i confini) e i numeri ruotati o inclinati
+   lungo la particella si leggono uno per uno, anche con le cifre a contorno sottile, nel verso prevalente della mappa.
    **Novità 1.20**: lettura DXF più fedele: tratteggi (HATCH, con i buchi), spline ed ellissi, archi grandi precisi
    al centimetro, oggetti specchiati in CAD, blocchi dentro blocchi e MINSERT, layer spenti o congelati e spazio carta
    esclusi, unità del disegno proposte da sole (mm/cm/m), linee di confine che non arrivano al bordo collegate (fino a

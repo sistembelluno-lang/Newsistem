@@ -138,3 +138,22 @@ test('numeri disegnati sotto tratteggi, zigrinature e puntini: restano scritte',
   const gl = ES.pdfv.glifi({ poli, testi: [] });
   assert.ok(gl.set.has(uno) && gl.set.has(otto), 'le cifre sotto lo sfondo sono riconosciute come scritte');
 });
+
+// Numeri ruotati di 90° lungo la particella, con cifre a contorno sottile e tratti spezzati di 1 pixel
+test('paroleRaster: cifre ruotate e spezzate formano una parola raddrizzata', () => {
+  const P = ES.pdfv, W = 200, H = 200, mask = new Uint8Array(W * H), px = 0.24;
+  const set = (c, r) => { mask[r * W + c] = 1; };
+  // tre «cifre» coricate (26 px lungo x, 16 px lungo y), una sopra l'altra con 6 px di spazio
+  [60, 82, 104].forEach((r0, k) => {
+    for (let c = 80; c < 106; c++) { set(c, r0); set(c, r0 + 15); }
+    for (let r = r0; r < r0 + 16; r++) { if (!(k === 1 && r === r0 + 7)) set(80, r); set(105, r); set(92, r); }
+    if (k === 2) for (let c = 80; c < 106; c++) if (c !== 93) set(c, r0 + 8); // tratto spezzato di 1 pixel
+  });
+  const parole = P.paroleRaster({ px, x0: 0, y0: 0, W, H, mask });
+  const tre = parole.filter(w => w.n === 3);
+  assert.ok(tre.length >= 1, 'una parola di tre cifre');
+  assert.ok(tre.every(w => Math.abs(Math.abs(w.rot) - 90) <= 2 || Math.abs(w.rot - 270) <= 2), 'ruotata di 90°: ' + tre.map(w => w.rot));
+  // raddrizzata: le cifre sono più alte che larghe e la posizione sulla tavola è il centro del gruppo
+  tre[0].segni.forEach(g => assert.ok(g.h > g.w, `cifra ${g.w}x${g.h}`));
+  assert.ok(Math.abs(tre[0].cx - 93 * px) < 1 && Math.abs(tre[0].cy - 90 * px) < 2, `centro ${tre[0].cx},${tre[0].cy}`);
+});

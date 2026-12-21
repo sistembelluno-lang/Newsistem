@@ -103,7 +103,7 @@
         else if (f === O.paintImageXObject || f === O.paintInlineImageXObject || f === O.paintImageMaskXObject) {
           // Immagini (mappa catastale raster sotto il disegno, loghi): ne serve solo l'ingombro
           const q = [ap(ctm, 0, 0), ap(ctm, 1, 0), ap(ctm, 1, 1), ap(ctm, 0, 1)];
-          immagini.push({ b: [Math.min(...q.map(v => v[0])), Math.min(...q.map(v => v[1])), Math.max(...q.map(v => v[0])), Math.max(...q.map(v => v[1]))] });
+          immagini.push({ b: [Math.min(...q.map(v => v[0])), Math.min(...q.map(v => v[1])), Math.max(...q.map(v => v[0])), Math.max(...q.map(v => v[1]))], id: f === O.paintImageXObject ? a[0] : null, m: ctm });
         }
       }
       const tc = await pg.getTextContent();
@@ -196,6 +196,19 @@
     return out;
   };
   const scuro = c => /nero|grigio/.test(P.nomeColore(c));
+  // Riempimento che può essere un'area d'intervento: colorato o grigio (non nero, non bianco)
+  const riempimentoArea = c => { if (/^#(f{6}|fafafa)$/i.test(c)) return false; const n = parseInt(String(c).slice(1), 16), mx = Math.max(n >> 16 & 255, n >> 8 & 255, n & 255), mn = Math.min(n >> 16 & 255, n >> 8 & 255, n & 255); return mx - mn >= 25 || (mx > 90 && mx < 246); };
+  // Riquadri dei campioni di legenda senza testo leggibile (scritte trasformate in disegno): piccoli rettangoli pieni
+  // con accanto molte lettere disegnate (piccole forme scure). Restituisce un test sui riquadri [x0,y0,x1,y1].
+  P.campioniLegenda = pagina => {
+    if (pagina._camp) return pagina._camp;
+    const lett = pagina.poli.filter(p => p.area && P.nomeColore(p.colore) === 'nero').map(p => bbox(p.pts)).filter(b => b[2] - b[0] < 25 && b[3] - b[1] < 25 && (b[2] - b[0]) + (b[3] - b[1]) > 1).map(b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]);
+    return (pagina._camp = b => {
+      const w = b[2] - b[0], h = b[3] - b[1]; if (w > 80 || h > 80 || w * h < 4) return false;
+      const r = Math.max(w, h) * 4 + 10, cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+      return lett.filter(q => Math.abs(q[0] - cx) < r && Math.abs(q[1] - cy) < r).length >= 8;
+    });
+  };
 
   // Voci di legenda: righe di testo con subito a sinistra un piccolo simbolo, letto come un riempimento di un colore,
   // un tratteggio di linee parallele, o entrambi (riempimento con tratteggio sopra). Le descrizioni su due righe
@@ -552,35 +565,71 @@
         const i = st[--sp], rr = (i / W) | 0, cc = i - rr * W; n++;
         if (cc < cm) cm = cc; if (cc > cM) cM = cc; if (rr < rm) rm = rr; if (rr > rM) rM = rr;
         if (cM - cm > hMax * 1.2 || rM - rm > hMax * 1.2) grande = true;
-        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+        // vicini fino a 2 pixel: le cifre a contorno sottile (font «vuoti» delle mappe scansionate) hanno tratti spezzati
+        for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
           const c2 = cc + dc, r2 = rr + dr; if (c2 < 0 || r2 < 0 || c2 >= W || r2 >= H) continue;
           const j = r2 * W + c2; if (mask[j] && !lab[j]) { lab[j] = id; if (sp < st.length) st[sp++] = j; else grande = true; }
         }
       }
-      const w = cM - cm + 1, h = rM - rm + 1;
-      if (grande || h < hMin || h > hMax || w > h * 1.3 || n < 8) continue;
-      blob.push({ id, c0: cm, c1: cM, r0: rm, r1: rM, h, cy: (rm + rM) / 2 });
+      const w = cM - cm + 1, h = rM - rm + 1, sMax = Math.max(w, h);
+      // anche cifre ruotate (numeri lungo la particella): conta la dimensione maggiore
+      if (grande || sMax < hMin || sMax > hMax || n < 8) continue;
+      blob.push({ id, c0: cm, c1: cM, r0: rm, r1: rM, w, h, s: sMax, cx: (cm + cM) / 2, cy: (rm + rM) / 2 });
     }
-    // parole: segni vicini in orizzontale, di altezza simile e con il centro alla stessa quota
-    blob.sort((a, b) => a.c0 - b.c0);
-    const usato = new Uint8Array(blob.length), parole = [];
-    for (let i = 0; i < blob.length; i++) {
-      if (usato[i]) continue;
-      const w0 = { c0: blob[i].c0, c1: blob[i].c1, r0: blob[i].r0, r1: blob[i].r1, h: blob[i].h, n: 1, ids: [blob[i].id], segni: [blob[i]] }; usato[i] = 1;
-      let ultimo = blob[i];
-      for (let j = i + 1; j < blob.length && blob[j].c0 - w0.c1 <= w0.h * 1.4; j++) {
-        const b = blob[j]; if (usato[j]) continue;
-        if (b.c0 - ultimo.c1 > w0.h * 1.3 || Math.abs(b.cy - ultimo.cy) > w0.h * 0.35 || b.h > w0.h * 1.5 || b.h < w0.h / 1.5) continue;
-        usato[j] = 1; w0.ids.push(b.id); w0.segni.push(b); w0.c1 = Math.max(w0.c1, b.c1); w0.r0 = Math.min(w0.r0, b.r0); w0.r1 = Math.max(w0.r1, b.r1); w0.n++; ultimo = b;
-      }
-      if (w0.n > 6) continue;
-      // solo i pixel delle cifre (senza i pezzi di linee che passano vicino): bitmap della parola, righe dal basso
-      const ww = w0.c1 - w0.c0 + 1, hh = w0.r1 - w0.r0 + 1, ids = new Set(w0.ids), bits = new Uint8Array(ww * hh);
-      for (let rr = 0; rr < hh; rr++) for (let cc = 0; cc < ww; cc++) if (ids.has(lab[(w0.r0 + rr) * W + w0.c0 + cc])) bits[rr * ww + cc] = 1;
-      // ogni segno (cifra) con la sua bitmap, per il confronto con i modelli di cifra
-      w0.segni = w0.segni.map(b => { const sw = b.c1 - b.c0 + 1, sh = b.r1 - b.r0 + 1, sb = new Uint8Array(sw * sh); for (let rr = 0; rr < sh; rr++) for (let cc = 0; cc < sw; cc++) if (lab[(b.r0 + rr) * W + b.c0 + cc] === b.id) sb[rr * sw + cc] = 1; return { w: sw, h: sh, bits: sb }; });
-      w0.bits = bits; delete w0.ids; parole.push(w0);
-    }
+    // parole: segni vicini e di grandezza simile, in qualsiasi direzione (i numeri seguono spesso la particella)
+    const par = blob.map((_, i) => i), trova = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+    const CEL = Math.max(8, Math.ceil(hMax * 1.3)), gr = new Map();
+    blob.forEach((o, i) => { const k = Math.floor(o.cx / CEL) + ',' + Math.floor(o.cy / CEL); (gr.get(k) || gr.set(k, []).get(k)).push(i); });
+    blob.forEach((o, i) => { const gx = Math.floor(o.cx / CEL), gy = Math.floor(o.cy / CEL); for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) (gr.get((gx + dx) + ',' + (gy + dy)) || []).forEach(j => {
+      if (j <= i) return; const q = blob[j]; if (Math.max(o.s, q.s) > Math.min(o.s, q.s) * 1.6) return;
+      if (Math.hypot(o.cx - q.cx, o.cy - q.cy) <= Math.max(o.s, q.s) * 1.15) par[trova(i)] = trova(j);
+    }); });
+    const G = new Map(); blob.forEach((_, i) => { const r = trova(i); (G.get(r) || G.set(r, []).get(r)).push(i); });
+    // bitmap dei segni (solo i loro pixel, senza le linee vicine) raddrizzata dell'angolo ang; righe dal basso
+    const raddrizza = (bs, ang) => {
+      const cs = Math.cos(ang), sn = Math.sin(ang), ids = new Set(bs.map(b => b.id));
+      const box = bs.map(b => { let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity; [[b.c0, b.r0], [b.c1 + 1, b.r0], [b.c0, b.r1 + 1], [b.c1 + 1, b.r1 + 1]].forEach(([x, y]) => { const u = x * cs + y * sn, v = -x * sn + y * cs; u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v); }); return { b, u0, u1, v0, v1 }; });
+      const pezzo = (u0, u1, v0, v1, ok) => {
+        const ww = Math.max(1, Math.round(u1 - u0)), hh = Math.max(1, Math.round(v1 - v0)), bits = new Uint8Array(ww * hh); let nn = 0, cm2 = ww, cM2 = -1, rm2 = hh, rM2 = -1;
+        for (let rr = 0; rr < hh; rr++) for (let cc = 0; cc < ww; cc++) {
+          const u = u0 + cc + 0.5, v = v0 + rr + 0.5, x = Math.floor(u * cs - v * sn), y = Math.floor(u * sn + v * cs);
+          if (x < 0 || y < 0 || x >= W || y >= H || !ok(lab[y * W + x])) continue;
+          bits[rr * ww + cc] = 1; nn++; if (cc < cm2) cm2 = cc; if (cc > cM2) cM2 = cc; if (rr < rm2) rm2 = rr; if (rr > rM2) rM2 = rr;
+        }
+        return { w: ww, h: hh, bits, n: nn, cw: cM2 - cm2 + 1, ch: rM2 - rm2 + 1 };
+      };
+      box.sort((p1, p2) => p1.u0 - p2.u0);
+      const u0 = Math.min(...box.map(q => q.u0)), u1 = Math.max(...box.map(q => q.u1)), v0 = Math.min(...box.map(q => q.v0)), v1 = Math.max(...box.map(q => q.v1));
+      const tutto = pezzo(u0, u1, v0, v1, l => ids.has(l));
+      return { tutto, segni: box.map(q => pezzo(q.u0, q.u1, q.v0, q.v1, l => l === q.b.id)) };
+    };
+    const parole = []; let ng = 0;
+    const metti = (bs, ang, gruppo, rot) => {
+      const { tutto, segni } = raddrizza(bs, ang);
+      // una cifra raddrizzata è più alta che larga
+      if (segni.some(g => !g.n || g.cw > g.ch * 1.3)) return false;
+      const c0 = Math.min(...bs.map(b => b.c0)), c1 = Math.max(...bs.map(b => b.c1)), r0 = Math.min(...bs.map(b => b.r0)), r1 = Math.max(...bs.map(b => b.r1));
+      const w0 = { c0: 0, c1: tutto.w - 1, r0: 0, r1: tutto.h - 1, h: tutto.h, n: bs.length, bits: tutto.bits, segni: segni.map(g => ({ w: g.w, h: g.h, bits: g.bits })), gruppo, rot };
+      // posizione sulla tavola (punti PDF), nota anche se la parola è letta ruotata
+      w0.cx = mr.x0 + (c0 + c1 + 1) / 2 * px; w0.cy = mr.y0 + (r0 + r1 + 1) / 2 * px; w0.pw = (c1 - c0 + 1) * px; w0.ph = (r1 - r0 + 1) * px;
+      parole.push(w0); return true;
+    };
+    G.forEach(idx => {
+      if (idx.length > 6) return;
+      const bs = idx.map(i => blob[i]);
+      let ang = 0;
+      if (bs.length >= 2) {
+        // retta dei centri (componente principale)
+        const mx = bs.reduce((t, b) => t + b.cx, 0) / bs.length, my = bs.reduce((t, b) => t + b.cy, 0) / bs.length;
+        let sxx = 0, syy = 0, sxy = 0; bs.forEach(b => { const dx = b.cx - mx, dy = b.cy - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; });
+        ang = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        if (Math.abs(ang) < 0.07) ang = 0; // quasi dritta: si legge com'è, senza ricampionare
+      } else if (bs[0].w > bs[0].h * 1.15) ang = Math.PI / 2; // cifra sola coricata
+      const id = ng++, deg = Math.round(ang * 180 / Math.PI);
+      metti(bs, ang, id, deg);
+      // il verso: se la scritta non è quasi dritta si prova anche capovolta (l'OCR sceglie la lettura più sicura)
+      if (Math.abs(deg) > 25 || bs.length === 1 && ang) metti(bs, ang + Math.PI, id, deg + 180);
+    });
     return parole;
   };
 
@@ -815,7 +864,9 @@
     const areeColore = col => cacheAree[col] || (cacheAree[col] = unisci((L => L.length > 60000 ? (avvisi.push(`Il colore ${col} è usato da ${L.length} elementi (la mappa stessa?): non è stato preso come area`), []) : L)(pagina.poli.filter(p => p.area && p.colore === col && p.pts.length >= 3 && nelDisegno(p))).map(p => p.pts))
       .map(Pol => [Pol[0], ...Pol.slice(1).filter(h => !conScritta(h))])
       // bordi delle campiture disegnati come rettangolini pieni (spessore di una linea): non sono aree
-      .filter(Pol => { const A = Math.abs(G.areaPoly(Pol)), per = Pol.reduce((s2, r) => s2 + r.reduce((t, q, j) => t + Math.hypot(q[0] - r[(j + 1) % r.length][0], q[1] - r[(j + 1) % r.length][1]), 0), 0); return per > 0 && 2 * A / per >= 1.1; }));
+      .filter(Pol => { const A = Math.abs(G.areaPoly(Pol)), per = Pol.reduce((s2, r) => s2 + r.reduce((t, q, j) => t + Math.hypot(q[0] - r[(j + 1) % r.length][0], q[1] - r[(j + 1) % r.length][1]), 0), 0); return per > 0 && 2 * A / per >= 1.1; })
+      // il riquadro del campione nella legenda (rettangolo pieno con accanto le lettere disegnate) non è un'area
+      .filter(Pol => { const b = bbox(Pol[0]), A = Math.abs(G.areaPoly(Pol)); return !(A > (b[2] - b[0]) * (b[3] - b[1]) * 0.9 && P.campioniLegenda(pagina)(b)); }));
     voci.forEach((v, i) => {
       if (!v.ruolo) return;
       const nome = 'Legenda ' + (i + 1) + ': ' + v.testo;
@@ -975,10 +1026,14 @@
     // Riempimenti e tratteggi colorati che la legenda non spiega: l'utente dice cosa sono (proposta dal nome del livello CAD)
     const spiegati = new Set(voci.map(v => (v.simbolo.tipo === 'tratteggio' ? 't:' : '') + v.simbolo.colore));
     const sconosciuti = {}, livello = {};
-    pagina.poli.forEach(p => { if (p.area && !scuro(p.colore) && !/^#(f{6}|fafafa)$/.test(p.colore) && !spiegati.has(p.colore) && nelDisegno(p)) { const b = bbox(p.pts); sconosciuti[p.colore] = (sconosciuti[p.colore] || 0) + (b[2] - b[0]) * (b[3] - b[1]); livello[p.colore] = p.oc; } });
+    pagina.poli.forEach(p => { if (p.area && riempimentoArea(p.colore) && !spiegati.has(p.colore) && nelDisegno(p) && !(p.pts.length <= 5 && P.campioniLegenda(pagina)(bbox(p.pts)))) { const b = bbox(p.pts); sconosciuti[p.colore] = (sconosciuti[p.colore] || 0) + (b[2] - b[0]) * (b[3] - b[1]); livello[p.colore] = p.oc; } });
     const trConta = {}; seg2.forEach((p, i) => { if (trSet.has(i) && !scuro(p.colore)) { const c = 't:' + p.colore; if (!spiegati.has(c)) { trConta[c] = (trConta[c] || 0) + 1; livello[c] = p.oc; } } });
-    const altri = Object.keys(sconosciuti).filter(c => sconosciuti[c] * k * k > 1).sort((a, b) => sconosciuti[b] - sconosciuti[a]).concat(Object.keys(trConta).filter(c => trConta[c] >= 12));
+    // (solo i colori che formano aree vere: non i bordi sottili disegnati come riempimenti)
+    const altri = Object.keys(sconosciuti).filter(c => sconosciuti[c] * k * k > 1 && areeColore(c).length).sort((a, b) => sconosciuti[b] - sconosciuti[a]).concat(Object.keys(trConta).filter(c => trConta[c] >= 12));
     const proposte = {}; altri.forEach(c => { const l = livello[c] || ''; const r = l && l !== '0' ? P.ruoloTesto(l.replace(/[_\-]+/g, ' ')) : null; if (r) proposte[c] = r; });
+    // Senza legenda leggibile e con un solo colore di riempimento: è quasi sempre l'area d'esproprio (da confermare)
+    const soloAree = altri.filter(c => !/^t:/.test(c));
+    if (!leg.voci.length && soloAree.length === 1 && !proposte[soloAree[0]] && !Object.keys(opt.colori || {}).length) { proposte[soloAree[0]] = 'espr'; avvisi.push(`Legenda non leggibile (scritte trasformate in disegno): le aree ${P.nomeColore(soloAree[0])} ${soloAree[0]} sono proposte come esproprio, verifica`); }
     return { dxf: out, ruoli, legenda: leg, avvisi, nomi: NOMI, fogli, fgDa, altri, livelli: livello, proposte };
   };
 
