@@ -687,9 +687,10 @@ ${k0 && (n > 1 || np) ? `<label class="chk"><input type="checkbox" id="ctut" che
     const opt = impPdf.opt = impPdf.opt || { fg: '', comune: p.ente.comune || '', fgMap: false, sottrai: true, scheggia: 0.5, sostituisci: !p.geo };
     const pagine = impPdf.r.pagine;
     el.innerHTML = `<h3>Lettura della tavola PDF</h3>
+<div class="ban"><b>Come si fa:</b> ① scrivi la <b>scala</b> (es. 1000) ② controlla legenda e colori (cosa è esproprio, servitù…) ③ aspetta la lettura dei numeri e premi <b>«Leggi la tavola»</b> ④ in fondo al risultato premi <b>«Usa questo disegno nella pratica»</b>: il disegno compare nella <b>Tavola grafica</b>.</div>
 <div class="ban">Lettura intuitiva: i valori sono <b>dedotti dal disegno</b> e vanno verificati. Le superfici si correggono poi nel piano particellare (campi manuali della particella).</div>
 <div class="g">${pagine.length > 1 ? `<label>Pagina<select id="ppag">${pagine.map((x, i) => `<option value="${i}" ${i === impPdf.pag ? 'selected' : ''}>Pagina ${x.n} (${x.poli.length} elementi)</option>`).join('')}</select></label>` : ''}
-<label>Scala del disegno 1:<input id="psc" value="${impPdf.scala || ''}" placeholder="es. 1000"></label>
+<label>Scala del disegno 1:<input id="psc" value="${impPdf.scala || ''}" placeholder="es. 1000"${impPdf.scala ? '' : ' style="border:2px solid #d62828"'}></label>
 <label>Foglio (se il disegno non lo scrive)<input id="pfg" value="${E(opt.fg)}" placeholder="${E(impPdf.fogli.join(', '))}"></label>
 <label>Comune catastale<input id="pcom" value="${E(opt.comune)}"></label></div>
 <p class="mu">${impPdf.r.scala ? 'Scala letta nel cartiglio: 1:' + impPdf.r.scala + '.' : 'Scala non scritta nel PDF: indicala, oppure stimala dalle superfici catastali delle ditte già importate.'} ${impPdf.fogli.length ? 'Fogli scritti nel disegno: ' + E(impPdf.fogli.join(', ')) + '.' : ''}
@@ -726,7 +727,7 @@ ${impPdf.mappaImg ? `<div class="ban" style="margin-top:10px">🔎 <b>Numeri del
       leggiOpt();
       if (impPdf.ocrCorso) { toast('Attendo la lettura dei numeri della mappa…', 4000); await impPdf.ocrCorso; }
       if (!impPdf.scala) { toast('Indica la scala del disegno (es. 1000)', 5000); el.querySelector('#psc').focus(); return; }
-      if (![...impPdf.voci.map(v => v.ruolo), ...Object.values(impPdf.colori)].some(Boolean)) { toast('Indica almeno un tipo d\'area (legenda o colori)', 5000); return; }
+      if (![...impPdf.voci.map(v => v.ruolo), ...Object.values(impPdf.colori)].some(Boolean)) { toast('Indica almeno un tipo d\'area: nella tabella «Altri colori» (o nella legenda) scegli «Esproprio» accanto al colore della fascia', 8000); const sel = el.querySelector('[data-pc], [data-pv]'); if (sel) { sel.scrollIntoView({ behavior: 'smooth', block: 'center' }); sel.style.outline = '3px solid #d62828'; sel.focus(); } return; }
       try {
         const I = P.interpreta(pg, impPdf.scala, { voci: impPdf.voci, colori: impPdf.colori, numeri: impPdf.numeri || [] });
         impDxf = { nome: impPdf.nome, dxf: I.dxf, ruoli: I.ruoli, opt: { ...opt }, pdf: true };
@@ -736,6 +737,7 @@ ${impPdf.mappaImg ? `<div class="ban" style="margin-top:10px">🔎 <b>Numeri del
         impPdf.avvisi = [`Scala usata: 1:${impPdf.scala}${impPdf.r.scala && impPdf.r.scala !== impPdf.scala ? ' (nel cartiglio è scritto 1:' + impPdf.r.scala + ')' : impPdf.r.scala ? ' (letta nel cartiglio)' : ' (indicata a mano)'}. Se le superfici non tornano correggi la scala qui sopra e rileggi; dopo l'importazione si corregge anche dalla Tavola grafica.`].concat(I.avvisi);
       } catch (err) { toast('Lettura non riuscita: ' + err.message, 6000); console.error(err); return; }
       risultatoDxf(el.querySelector('#ires'), p);
+      el.querySelector('#ires').scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
     if (impGeo) risultatoDxf(el.querySelector('#ires'), p);
   }
@@ -817,14 +819,14 @@ ${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento
     g.pezzi.forEach(z => { const k = z.k || '—'; const o = per[k] = per[k] || { k, fg: z.fg, map: z.map, espr: 0, servop: 0, serv: 0, occ: 0, n: 0, da: new Set() }; o[z.tipo] += z.a; o.n++; if (z.da) o.da.add(z.da); });
     const R = Object.values(per).sort((a, b) => U.cmp(a.fg, b.fg) || U.cmp(a.map, b.map));
     const avv = (impPdf && impPdf.avvisi || []).concat(g.avvisi).map(a => `<div class="ban">${E(a)}</div>`);
-    el.innerHTML = `<h3>Risultato</h3>${avv.length > 4 ? avv.slice(0, 2).join('') + `<details><summary class="mu">Altri ${avv.length - 2} avvisi</summary>${avv.slice(2).join('')}</details>` : avv.join('')}
+    el.innerHTML = `<h3>Risultato</h3><div class="ban ok-ban" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span><b>Ultimo passo:</b> controlla le aree qui sotto, poi premi <b>«Usa questo disegno nella pratica»</b>: solo allora il disegno compare nella Tavola grafica e nel piano particellare.</span><button class="p" data-iapp>Usa questo disegno nella pratica</button></div>${avv.length > 4 ? avv.slice(0, 2).join('') + `<details><summary class="mu">Altri ${avv.length - 2} avvisi</summary>${avv.slice(2).join('')}</details>` : avv.join('')}
 <div class="kpi"><div><small>Particelle catastali lette</small><b>${g.part.length}</b></div><div><small>Aree d'intervento</small><b>${g.pezzi.length}</b></div><div><small>Particelle interessate</small><b>${R.filter(r => r.map).length}</b></div></div>
 <div class="tw" style="max-height:45vh"><table class="t"><thead><tr><th>Foglio</th><th>Mappale</th><th class="n">Esproprio</th><th class="n">Servitù ingombro</th><th class="n">Servitù fascia</th><th class="n">Occupazione</th><th>Origine</th></tr></thead><tbody>
 ${R.map(r => `<tr><td>${r.map ? `<input data-rk="${E(r.k)}" data-c="fg" value="${E(r.fg || '')}" style="width:70px" placeholder="?">` : '?'}</td><td>${r.map ? `<input data-rk="${E(r.k)}" data-c="map" value="${E(r.map)}" style="width:90px">` : 'da assegnare'}</td>${['espr', 'servop', 'serv', 'occ'].map(t => `<td class="n">${r[t] ? U.fmt(r[t], 1) : ''}</td>`).join('')}<td class="mu">${[...r.da].map(x => x === 'catasto' ? 'intersezione con particelle' : x === 'a mano' ? 'assegnata a mano' : 'etichetta nel disegno').join(', ')}${impPdf ? ' <span class="tag t-wa">dal PDF – da verificare</span>' : ''}</td></tr>`).join('')}</tbody></table></div>
 ${impPdf ? '<h3>Confronto con il PDF originale</h3><p class="mu">Sotto c\'è la tavola PDF, sopra i contorni delle aree riconosciute (rosso esproprio, viola servitù opere, blu servitù, arancio occupazione) con il mappale assegnato: dove non coincidono, correggi la legenda o la scala e rileggi.</p><div id="povl" style="position:relative;max-width:1100px;border:1px solid #ccd;background:#fff;min-height:60px"><span class="mu" style="padding:8px;display:block">Disegno della pagina in corso…</span></div>' + anteprimaPdf(g, p) : ''}
 ${g.pezzi.some(z => !z.k) ? '<h3>Aree senza particella</h3>' + tabSenza(g.pezzi.filter(z => !z.k)) : ''}
 ${g.part.length ? tabParticelle(g) : ''}
-<div class="row" style="margin-top:10px"><button class="p" id="iapp">Usa questo disegno nella pratica</button><button id="iexd" title="Esporta quello che il programma ha ricostruito, con i suoi layer: lo correggi in CAD e lo reimporti allineato">Esporta DXF da correggere in CAD</button><span class="mu">Le superfici si collegano alle particelle dell'elenco ditte per foglio e mappale.</span></div>`;
+<div class="row" style="margin-top:10px"><button class="p" id="iapp" data-iapp>Usa questo disegno nella pratica</button><button id="iexd" title="Esporta quello che il programma ha ricostruito, con i suoi layer: lo correggi in CAD e lo reimporti allineato">Esporta DXF da correggere in CAD</button><span class="mu">Le superfici si collegano alle particelle dell'elenco ditte per foglio e mappale.</span></div>`;
     APP._risultato = () => risultatoDxf(el, p);
     el.querySelector('#iexd').onclick = () => APP.esportaDxf(p, g, (impDxf && impDxf.nome) || p.nome);
     el.querySelectorAll('[data-rk]').forEach(i => i.onchange = () => {
@@ -835,15 +837,15 @@ ${g.part.length ? tabParticelle(g) : ''}
       toast(n + ' elementi aggiornati'); risultatoDxf(el, p);
     });
     if (impPdf) sovrapponiPdf(el.querySelector('#povl'), g).catch(e => { const o = el.querySelector('#povl'); if (o) o.innerHTML = '<span class="mu" style="padding:8px;display:block">Anteprima del PDF non disponibile: ' + E(e.message) + '</span>'; });
-    el.querySelector('#iapp').onclick = () => {
+    el.querySelectorAll('[data-iapp]').forEach(b => b.onclick = () => {
       if (impPdf) impGeo.pezzi.forEach(z => { z.stima = 'pdf'; });
       p.geo = A.unisciGeo(p.geo, impGeo, impDxf.opt.sostituisci);
       if (impDxf.opt.comune && !p.ente.comune) p.ente.comune = impDxf.opt.comune;
       // Confini automatici per le particelle già presenti
       p.particelle.forEach(x => { if (!x.confini) x.confini = A.confini(p.geo, A.chiave(x.fg, x.map, x.sub)); });
       const daPdf = !!impPdf;
-      impGeo = null; impDxf = null; impPdf = null; APP.salva(); toast(daPdf ? 'Tavola PDF collegata alla pratica: verifica e correggi le superfici nel piano particellare' : 'Disegno collegato alla pratica'); APP.render();
-    };
+      impGeo = null; impDxf = null; impPdf = null; APP.salva(); toast(daPdf ? 'Tavola PDF collegata alla pratica: la trovi in «Tavola grafica»; le superfici si correggono nel piano particellare' : 'Disegno collegato alla pratica: lo trovi in «Tavola grafica»', 6000); APP.vai('tavola');
+    });
   }
 
   function vistaTabella(el, p) {

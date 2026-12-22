@@ -79,6 +79,9 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
+   **Novità 1.20.2**: importazione della tavola PDF più guidata: i passi sono scritti in testa alla pagina, la scala
+   mancante è evidenziata, se manca il tipo d'area il programma porta al menu da scegliere, dopo «Leggi la tavola» si
+   va al risultato e il pulsante «Usa questo disegno nella pratica» è anche in alto; poi si apre la Tavola grafica.
    **Novità 1.20.1**: mappe catastali PDF fatte di immagini con legenda e titoli trasformati in disegno: la fascia
    grigia senza legenda è proposta come esproprio, il riquadro della legenda non è più preso per un'area, le particelle
    si ricostruiscono dall'immagine sola (la fascia sopra non nasconde più i confini) e i numeri ruotati o inclinati
