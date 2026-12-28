@@ -79,6 +79,11 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
+   **Novità 1.22**: nuova sezione **Informazioni utili** dentro «Normativa e info utili»: oltre 70 schede pratiche
+   (soggetti, beni, accordi e partecipazione, vincolo, pubblica utilità, procedura ordinaria e accelerata, accesso e
+   occupazione, acquisizione sanante, indennità: valore venale, edificabilità, aree agricole, art. 33, art. 44,
+   asservimento, occupazione, aggiuntive, coltivatore diretto e IAP, soprassuoli, cave). Tutto si cerca con lo
+   stesso motore: una parola o una domanda («fittavolo», «quanto dura il vincolo», «proprietario morto eredi»).
    **Novità 1.21**: **estratto di mappa catastale** (Sister) insieme alla planimetria di progetto: CXF (Pregeo), DXF o
    PDF vettoriale; il programma trova da solo le particelle in comune, sovrappone l'estratto (spostamento, rotazione,
    scala, anche con numeri letti male nel progetto) e prende dall'estratto confini, numeri e foglio, riportando la

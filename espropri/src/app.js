@@ -236,7 +236,7 @@ ${r.modifiche.length > 400 ? `<p class="mu">… e altre ${r.modifiche.length - 4
   // ---------- Navigazione ----------
   const VISTE = [
     ['pratica', '🗂️', 'Pratica'], ['problemi', '⚠️', 'Problemi da risolvere'], ['importa', '📥', 'Importa DXF / Excel'], ['piano', '📋', 'Piano particellare'], ['ditte', '👥', 'Ditte e iter'], ['indirizzi', '📮', 'Indirizzi'],
-    ['tavola', '🗺️', 'Tavola grafica'], ['stima', '💶', 'Indennità'], ['documenti', '📄', 'Documenti'], ['scadenze', '⏰', 'Scadenze'], ['normativa', '⚖️', 'Normativa'], ['ricerca', '🔎', 'Ricerca sul web']
+    ['tavola', '🗺️', 'Tavola grafica'], ['stima', '💶', 'Indennità'], ['documenti', '📄', 'Documenti'], ['scadenze', '⏰', 'Scadenze'], ['normativa', '⚖️', 'Normativa e info utili'], ['ricerca', '🔎', 'Ricerca sul web']
   ];
   const GRUPPI = { pratica: 'Pratica', importa: 'Dati', tavola: 'Elaborati', scadenze: 'Strumenti' };
   let vista = 'pratica';
@@ -255,7 +255,7 @@ ${FASC && p ? '<button id="hfasc" title="Apri la cartella del fascicolo">📁 Fa
 ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati della pratica"><span>MOTHER FILE</span><button id="hmfe" title="Esporta il Mother File System (Excel con tutti i dati, da correggere e ricaricare)">⬇ Export</button><button id="hmfi" title="Ricarica il Mother File System corretto in Excel">⬆ Import</button>${DB.mfsPrima && DB.mfsPrima.id === p.id ? '<button id="hmfu" title="Annulla l\'ultima importazione del Mother File">↶</button>' : ''}</span>` : ''}<span class="mu" style="color:#fff;opacity:.8">${salvato ? '✓ salvato' : '… salvataggio'}</span>`;
     const st = document.getElementById('stato');
     if (st) {
-      const nomi = { pratica: 'PRATICA', problemi: 'PROBLEMI', importa: 'IMPORTA', piano: 'PIANO PARTICELLARE', ditte: 'DITTE E ITER', indirizzi: 'INDIRIZZI', tavola: 'TAVOLA GRAFICA', stima: 'INDENNITÀ', documenti: 'DOCUMENTI', scadenze: 'SCADENZE', normativa: 'NORMATIVA', ricerca: 'RICERCA' };
+      const nomi = { pratica: 'PRATICA', problemi: 'PROBLEMI', importa: 'IMPORTA', piano: 'PIANO PARTICELLARE', ditte: 'DITTE E ITER', indirizzi: 'INDIRIZZI', tavola: 'TAVOLA GRAFICA', stima: 'INDENNITÀ', documenti: 'DOCUMENTI', scadenze: 'SCADENZE', normativa: 'NORMATIVA E INFO UTILI', ricerca: 'RICERCA' };
       const sup = p && p.geo ? (p.geo.pezzi || []).reduce((s, z) => s + (z.a || 0), 0) : 0;
       st.innerHTML = `<span>▸ <b>${E(nomi[vista] || String(vista).toUpperCase())}</b></span>${p ? `<span>${E(p.nome)}</span><span>DITTE <b>${p.ditte.length}</b></span><span>PARTICELLE <b>${p.particelle.length}</b></span>${p.geo ? `<span>AREE <b>${(p.geo.pezzi || []).length}</b> · <b>${U.fmt(sup, 0)}</b> mq</span>` : ''}` : '<span>nessuna pratica aperta</span>'}<span class="dx ${salvato ? 'ok' : 'wa'}">${salvato ? '● SALVATO' : '○ SALVATAGGIO…'}</span><span>v${E(APP.VERSIONE || '')}</span>`;
     }
