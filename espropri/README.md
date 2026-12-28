@@ -79,6 +79,13 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
+   **Novità 1.21**: **estratto di mappa catastale** (Sister) insieme alla planimetria di progetto: CXF (Pregeo), DXF o
+   PDF vettoriale; il programma trova da solo le particelle in comune, sovrappone l'estratto (spostamento, rotazione,
+   scala, anche con numeri letti male nel progetto) e prende dall'estratto confini, numeri e foglio, riportando la
+   planimetria alla scala vera. **Esporta / Importa pratica** in un unico file .espropri (dati, disegno, foto, modelli,
+   carta intestata, documenti del fascicolo) da passare a un collega, come nuova pratica o in sostituzione. Nuovo
+   **tema CAD** scuro e compatto con barra di stato (🎨 per tornare al chiaro). **Ricerca** nella Normativa: parole o
+   domande, risultati più pertinenti per primi e parole evidenziate.
    **Novità 1.20.2**: importazione della tavola PDF più guidata: i passi sono scritti in testa alla pagina, la scala
    mancante è evidenziata, se manca il tipo d'area il programma porta al menu da scegliere, dopo «Leggi la tavola» si
    va al risultato e il pulsante «Usa questo disegno nella pratica» è anche in alto; poi si apre la Tavola grafica.

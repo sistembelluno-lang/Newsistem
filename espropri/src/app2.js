@@ -878,5 +878,61 @@ ${L.map(s => { const st = I.statoScad(s, oggi); return `<tr ${s.ditta ? `data-d=
   };
 
   // ---------- Vista: Normativa ----------
-  APP.viste.normativa = m => { m.innerHTML = `<div class="card norm">${ES.NORMATIVA || ''}</div>`; };
+  // Normativa e informazioni utili, con un motore di ricerca: parole o una domanda in italiano («quanto tempo ho per
+  // il decreto?»). Il testo si divide in schede (un titolo e il suo contenuto); vincono le schede con più parole della
+  // domanda, contate senza accenti, con la radice delle parole (decreto/decreti) e i sinonimi più comuni.
+  const VUOTE = new Set('il lo la i gli le un uno una di a da in con su per tra fra e o ed od che chi cui come cosa quale quali quanto quanta quanti quante quando dove perche perché se non si ci ne mi ti vi del dello della dei degli delle al allo alla ai agli alle dal dallo dalla dai dagli dalle nel nello nella nei negli nelle sul sullo sulla sui sugli sulle col coi è e\' sono ho ha hanno devo deve posso puo può fare fa essere serve servono bisogna'.split(' '));
+  const SINONIMI = { tempo: 'termine', tempi: 'termine', giorni: 'termine', scadenza: 'termine', scade: 'termine', soldi: 'indennita', prezzo: 'indennita', valore: 'indennita', pagare: 'pagamento', pagato: 'pagamento', proprietario: 'proprietari', notificare: 'notifica', avviso: 'avvio', occupare: 'occupazione', urgente: 'urgenza', agricolo: 'agricola', edificabile: 'edificabili', coltivatore: 'coltivatori', fittavolo: 'affittuario', tassa: 'imposta', tasse: 'imposta', registro: 'registrazione', servitu: 'asservimento' };
+  const piega = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const radice = w => { w = SINONIMI[w] || w; return w.length > 4 ? w.replace(/(azioni|azione|mente|ità|ita|zioni|zione|i|e|o|a)$/, '') : w; };
+  const parole = q => piega(q).split(/[^a-z0-9\-]+/).filter(w => w && !VUOTE.has(w) && (w.length > 1 || /\d/.test(w)));
+  const schede = html => {
+    const d = document.createElement('div'); d.innerHTML = html; const out = []; let cur = null;
+    [...d.childNodes].forEach(n => {
+      if (n.nodeType === 1 && /^H[23]$/.test(n.tagName)) { cur = { tit: n.textContent, html: n.outerHTML, testo: n.textContent + ' ' }; out.push(cur); return; }
+      if (!cur) { cur = { tit: '', html: '', testo: '' }; out.push(cur); }
+      cur.html += n.nodeType === 1 ? n.outerHTML : (n.textContent || ''); cur.testo += ' ' + (n.textContent || '');
+    });
+    out.forEach(x => { x.radici = piega(x.testo).split(/[^a-z0-9\-]+/).map(radice); x.titR = piega(x.tit).split(/[^a-z0-9\-]+/).map(radice); });
+    return out;
+  };
+  const evidenzia = (html, Q) => {
+    if (!Q.length) return html;
+    const re = new RegExp('(' + Q.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    const d = document.createElement('div'); d.innerHTML = html;
+    const W = document.createTreeWalker(d, NodeFilter.SHOW_TEXT), T = []; while (W.nextNode()) T.push(W.currentNode);
+    T.forEach(t => { const v = t.nodeValue, pv = piega(v); if (!re.test(pv)) return; re.lastIndex = 0; let o = '', i = 0; pv.replace(re, (m, g, k) => { o += E(v.slice(i, k)) + '<mark>' + E(v.slice(k, k + m.length)) + '</mark>'; i = k + m.length; return m; }); o += E(v.slice(i)); const sp = document.createElement('span'); sp.innerHTML = o; t.replaceWith(sp); });
+    return d.innerHTML;
+  };
+  APP.fontiSapere = () => [{ k: 'tues', nome: 'Normativa (TUES)', html: ES.NORMATIVA || '' }].concat(ES.INFOUTILI ? [{ k: 'info', nome: 'Informazioni utili', html: ES.INFOUTILI }] : []);
+  APP.viste.normativa = m => {
+    const F = APP.fontiSapere(), S = F.map(f => ({ ...f, sc: schede(f.html) }));
+    let fonte = APP._normFonte || 'tutte';
+    m.innerHTML = `<div class="card"><div class="row"><input id="ncerca" class="grow" placeholder="🔎 Cerca una parola o fai una domanda (es. «entro quanto va fatto il decreto?», «indennità coltivatore diretto», «art. 42-bis»)" style="font-size:14px;padding:9px 12px">
+${F.length > 1 ? `<select id="nfonte"><option value="tutte">Tutto</option>${F.map(f => `<option value="${f.k}" ${fonte === f.k ? 'selected' : ''}>${E(f.nome)}</option>`).join('')}</select>` : ''}</div><div id="ninfo" class="mu" style="margin-top:6px"></div></div><div id="nris"></div>`;
+    const inp = m.querySelector('#ncerca'), ris = m.querySelector('#nris'), info = m.querySelector('#ninfo');
+    const mostra = () => {
+      const q = inp.value.trim(), Q = parole(q), R = Q.map(radice), fs = S.filter(f => fonte === 'tutte' || f.k === fonte);
+      if (!Q.length) { info.textContent = fs.map(f => f.nome + ': ' + f.sc.length + ' schede').join(' · '); ris.innerHTML = fs.map(f => `<div class="card norm">${f.html}</div>`).join(''); return; }
+      // articoli citati («art. 22-bis», «42 bis»): contano di più
+      const art = (/(?:art\.?\s*)?(\d{1,3})(?:\s*[-\s]?\s*(bis|ter|quater))?/i.exec(q) || []);
+      const tutte = [];
+      fs.forEach(f => f.sc.forEach(x => {
+        let p = 0, trovate = 0;
+        R.forEach(r => { if (!r) return; const n = x.radici.filter(w => w === r || (r.length > 3 && w.startsWith(r))).length, t = x.titR.some(w => w === r || (r.length > 3 && w.startsWith(r))); if (n || t) trovate++; p += Math.min(n, 6) + (t ? 6 : 0); });
+        if (art[1] && new RegExp('art(?:t|icol[oi])?\\.?\\s*(?:\\d+[\\s,e-]+)*' + art[1] + (art[2] ? '\\s*-?\\s*' + art[2] : '') + '\\b', 'i').test(x.testo)) p += 10;
+        if (!p) return;
+        p *= (trovate / R.length) ** 2; // contano le schede che hanno tutte (o quasi) le parole della domanda
+        tutte.push({ f, x, p });
+      }));
+      tutte.sort((a, b) => b.p - a.p);
+      const top = tutte.filter(t => t.p >= (tutte[0] ? tutte[0].p * 0.25 : 0)).slice(0, 12);
+      info.innerHTML = top.length ? `${top.length} risultati per «${E(q)}» (i più pertinenti per primi)` : `Nessun risultato per «${E(q)}»: prova con altre parole (es. «termine», «indennità», «decreto», «notifica»).`;
+      ris.innerHTML = top.map(t => `<div class="card norm"><div class="mu" style="margin-bottom:4px">${E(t.f.nome)}</div>${evidenzia(t.x.html, Q.concat(R.filter(r => r.length > 3)))}</div>`).join('');
+    };
+    let tm = null; inp.oninput = () => { clearTimeout(tm); tm = setTimeout(mostra, 180); };
+    const fsel = m.querySelector('#nfonte'); if (fsel) fsel.onchange = () => { fonte = APP._normFonte = fsel.value; mostra(); };
+    if (APP._normQ) inp.value = APP._normQ; inp.addEventListener('input', () => { APP._normQ = inp.value; });
+    mostra(); inp.focus();
+  };
 })();

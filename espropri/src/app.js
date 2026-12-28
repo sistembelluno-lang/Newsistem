@@ -18,7 +18,7 @@
     DB.modelliBase = DB.modelliBase || {}; DB.modelliCustom = DB.modelliCustom || []; DB.modelliWord = DB.modelliWord || [];
   }
   let tS = null, salvato = true;
-  APP.salva = () => { salvato = false; clearTimeout(tS); tS = setTimeout(scrivi, 500); hdr(); };
+  APP.salva = () => { const pa = APP.pr && APP.pr(); if (pa) pa.modificata = new Date().toLocaleString('it-IT'); salvato = false; clearTimeout(tS); tS = setTimeout(scrivi, 500); hdr(); };
   async function scrivi() {
     const json = JSON.stringify(DB);
     if (DESK) { const r = await window.desktop.save(json); if (!r || !r.ok) toast('Salvataggio non riuscito' + (r && r.error ? ': ' + r.error : '')); else salvato = true; }
@@ -123,6 +123,80 @@
     leggi: rel => (FASC ? window.desktop.fsLeggi(rel) : Promise.resolve(null))
   };
 
+  // ---------- Esporta / importa la pratica in un unico file (.espropri) da passare a un collega ----------
+  // È un archivio ZIP: pratica.json (tutti i dati, disegno e foto compresi), modelli.json (modelli Word e testi
+  // personalizzati, carta intestata), info.json (chi e quando) e, nel programma installato, i documenti del fascicolo.
+  const elencoTutto = async (rel, base = '', out = [], prof = 0) => {
+    if (prof > 6) return out;
+    for (const x of await FS.elenco(rel)) {
+      const r = rel + '/' + x.nome, b = base ? base + '/' + x.nome : x.nome;
+      if (x.dir) await elencoTutto(r, b, out, prof + 1); else out.push({ rel: r, nome: b, size: x.size });
+    }
+    return out;
+  };
+  APP.esportaPratica = async p => {
+    if (!p) return;
+    const info = { tipo: 'ESPROPRI_SISTEM', formato: 2, versione: APP.VERSIONE || '', esportata: new Date().toISOString(), da: (DB.carta && DB.carta.studio) || p.ente.studio || '', pratica: p.nome, id: p.id };
+    const files = [{ name: 'info.json', data: JSON.stringify(info, null, 1) }, { name: 'pratica.json', data: JSON.stringify({ tipo: 'ESPROPRI_SISTEM', v: 2, pratica: p }) },
+      { name: 'modelli.json', data: JSON.stringify({ modelliCustom: DB.modelliCustom || [], modelliWord: DB.modelliWord || [], modelliBase: DB.modelliBase || {}, carta: DB.carta || null }) }];
+    let nf = 0, peso = 0;
+    if (FS.ok) {
+      toast('Raccolgo i documenti del fascicolo…', 20000);
+      const L = await elencoTutto(FS.dirPratica(p));
+      for (const f of L) {
+        if (peso + f.size > 400e6) { toast('Fascicolo oltre 400 MB: i documenti restanti non sono nel file', 8000); break; }
+        const d = await FS.leggi(f.rel); if (!d) continue;
+        files.push({ name: 'fascicolo/' + f.nome, data: d }); nf++; peso += f.size;
+      }
+    }
+    const nome = san(p.nome) + ' (' + U.oggi() + ').espropri';
+    APP.scarica(nome, ES.office.zip(files), 'application/zip');
+    toast(`Pratica esportata in «${nome}»${nf ? ` con ${nf} documenti del fascicolo` : ''}: mandala al collega, lui la apre con «Importa pratica»`, 8000);
+  };
+  APP.importaPratica = async () => {
+    const [f] = await APP.scegliFile('.espropri,.zip,.json'); if (!f) return;
+    let p, mod = null, info = null, fasc = [];
+    try {
+      const b = new Uint8Array(f.buf);
+      if (b[0] === 0x50 && b[1] === 0x4b) {
+        const z = await ES.tab.unzipTutto(f.buf), dec = t => JSON.parse(new TextDecoder().decode(t).replace(/^\uFEFF/, ''));
+        if (!z['pratica.json']) throw new Error('nel file manca pratica.json');
+        const o = dec(z['pratica.json']); p = o.pratica || o;
+        if (z['modelli.json']) mod = dec(z['modelli.json']);
+        if (z['info.json']) info = dec(z['info.json']);
+        fasc = Object.keys(z).filter(n => /^fascicolo\//.test(n) && !/\/$/.test(n)).map(n => ({ nome: n.slice(10), dati: z[n] }));
+      } else { const o = JSON.parse(new TextDecoder().decode(b).replace(/^\uFEFF/, '')); p = o.pratica || o; }
+      if (!p || !p.id || !Array.isArray(p.ditte || [])) throw new Error('non è una pratica di ESPROPRI_SISTEM');
+    } catch (err) { toast('File non valido: ' + err.message, 6000); return; }
+    p = normalizza(p);
+    const esiste = DB.pratiche.find(x => x.id === p.id);
+    const nuoviMod = mod ? (mod.modelliCustom || []).filter(m => !DB.modelliCustom.some(x => x.id === m.id)).length + (mod.modelliWord || []).filter(m => !DB.modelliWord.some(x => x.id === m.id)).length : 0;
+    const quando = info && info.esportata ? new Date(info.esportata).toLocaleString('it-IT') : '';
+    const scelte = [{ t: 'Annulla', v: '' }];
+    if (esiste) scelte.push({ t: 'Aggiungi come copia', v: 'copia' }, { t: 'Sostituisci la mia', v: 'sost', d: true });
+    else scelte.push({ t: 'Importa', v: 'nuova', p: true });
+    const r = await APP.dlg('Importa pratica', `<p><b>${E(p.nome)}</b>${p.codice ? ' · ' + E(p.codice) : ''}<br><span class="mu">${p.ditte.length} ditte · ${p.particelle.length} particelle${quando ? ' · esportata il ' + E(quando) : ''}${info && info.da ? ' da ' + E(info.da) : ''}${info && info.versione ? ' (versione ' + E(info.versione) + ')' : ''}</span></p>
+${esiste ? `<div class="ban">Hai già questa pratica (ultima modifica sul tuo PC: ${E(esiste.modificata || esiste.creata || '')}). <b>Sostituisci la mia</b> mette al suo posto quella del file; <b>Aggiungi come copia</b> le tiene tutte e due.</div>` : ''}
+${nuoviMod ? `<label class="chk"><input type="checkbox" id="impmod" checked> Aggiungi i ${nuoviMod} modelli di documento personalizzati che non ho</label>` : ''}
+${mod && mod.carta && !DB.carta ? '<label class="chk"><input type="checkbox" id="impcarta" checked> Usa la carta intestata del file (io non ne ho una)</label>' : ''}
+${fasc.length ? (FS.ok ? `<label class="chk"><input type="checkbox" id="impfasc" checked> Copia nel mio fascicolo i ${fasc.length} documenti (lettere, decreti, PDF)</label>` : `<p class="mu">Il file contiene ${fasc.length} documenti del fascicolo: si copiano solo nel programma installato sul PC.</p>`) : ''}`, scelte);
+    if (!r) return;
+    const chk = id => { const x = document.getElementById(id); return !!(x && x.checked); };
+    const conMod = chk('impmod'), conCarta = chk('impcarta'), conFasc = chk('impfasc');
+    if (r === 'copia') { p.id = U.id(); p.nome += ' (copia)'; }
+    if (r === 'sost') { if (!await APP.conferma('Sostituire la tua pratica con quella del file? Le modifiche fatte sul tuo PC dopo l\'esportazione andranno perse.', 'Sostituisci')) return; DB.pratiche = DB.pratiche.filter(x => x.id !== p.id); }
+    // la cartella di lavoro è quella del collega: se i documenti si copiano, si chiede la propria
+    if (conFasc || r === 'copia') p.cartella = r === 'sost' && esiste ? esiste.cartella || '' : '';
+    if (conMod && mod) { (mod.modelliCustom || []).forEach(m => { if (!DB.modelliCustom.some(x => x.id === m.id)) DB.modelliCustom.push(m); }); (mod.modelliWord || []).forEach(m => { if (!DB.modelliWord.some(x => x.id === m.id)) DB.modelliWord.push(m); }); }
+    if (conCarta && mod && mod.carta) DB.carta = mod.carta;
+    DB.pratiche.push(p); DB.attiva = p.id; APP.salva();
+    if (conFasc && fasc.length && await FS.pronto(p)) {
+      let n = 0; for (const x of fasc) { const rr = await window.desktop.fsScrivi(FS.dirPratica(p) + '/' + x.nome, x.dati); if (rr && rr.ok !== false) n++; }
+      toast(`Pratica importata con ${n} documenti nel fascicolo`, 6000);
+    } else toast('Pratica importata', 4000);
+    APP.vai('pratica');
+  };
+
   // ---------- Mother File System: Excel con tutti i dati, da esportare, correggere e ricaricare ----------
   APP.mfsEsporta = async p => {
     const dati = ES.office.xlsx(ES.mother.esporta(p)), nome = san(p.nome) + ' - MOTHER FILE SYSTEM (' + U.oggi() + ').xlsx';
@@ -175,27 +249,26 @@ ${r.modifiche.length > 400 ? `<p class="mu">… e altre ${r.modifiche.length - 4
   function hdr() {
     const p = APP.pr();
     $('#hdr').innerHTML = `<select id="selp" title="Pratica aperta">${DB.pratiche.map(x => `<option value="${x.id}" ${p && x.id === p.id ? 'selected' : ''}>${E(x.nome)}</option>`).join('')}${DB.pratiche.length ? '' : '<option>Nessuna pratica</option>'}</select>
-<button id="hnew">＋ Nuova pratica</button><button id="hopen" title="Apri una pratica salvata su file (.json)">Apri file</button><button id="hsave" ${p ? '' : 'disabled'} title="Salva la pratica in un file da conservare o inviare">Salva su file</button>
-<button id="hprev" title="Preventivo spese pratica: passaggi, articoli di legge, spedizioni, notifiche, imposte e costo di massima (slegato dalle pratiche)">💶 Preventivo</button>
+<button id="hnew">＋ Nuova pratica</button><button id="hopen" title="Importa una pratica ricevuta da un collega o salvata in precedenza (.espropri, oppure il vecchio .json)">📥 Importa pratica</button><button id="hsave" ${p ? '' : 'disabled'} title="Esporta la pratica in un unico file .espropri da conservare o inviare a un collega: dati, ditte, iter, disegno, foto, modelli e carta intestata, documenti del fascicolo">📤 Esporta pratica</button>
+<button id="hskin" title="Cambia l'aspetto: tema CAD scuro o tema chiaro">🎨</button><button id="hprev" title="Preventivo spese pratica: passaggi, articoli di legge, spedizioni, notifiche, imposte e costo di massima (slegato dalle pratiche)">💶 Preventivo</button>
 ${FASC && p ? '<button id="hfasc" title="Apri la cartella del fascicolo">📁 Fascicolo</button>' : ''}
 ${p ? `<span class="mfs" title="Mother File System: l'Excel con tutti i dati della pratica"><span>MOTHER FILE</span><button id="hmfe" title="Esporta il Mother File System (Excel con tutti i dati, da correggere e ricaricare)">⬇ Export</button><button id="hmfi" title="Ricarica il Mother File System corretto in Excel">⬆ Import</button>${DB.mfsPrima && DB.mfsPrima.id === p.id ? '<button id="hmfu" title="Annulla l\'ultima importazione del Mother File">↶</button>' : ''}</span>` : ''}<span class="mu" style="color:#fff;opacity:.8">${salvato ? '✓ salvato' : '… salvataggio'}</span>`;
+    const st = document.getElementById('stato');
+    if (st) {
+      const nomi = { pratica: 'PRATICA', problemi: 'PROBLEMI', importa: 'IMPORTA', piano: 'PIANO PARTICELLARE', ditte: 'DITTE E ITER', indirizzi: 'INDIRIZZI', tavola: 'TAVOLA GRAFICA', stima: 'INDENNITÀ', documenti: 'DOCUMENTI', scadenze: 'SCADENZE', normativa: 'NORMATIVA', ricerca: 'RICERCA' };
+      const sup = p && p.geo ? (p.geo.pezzi || []).reduce((s, z) => s + (z.a || 0), 0) : 0;
+      st.innerHTML = `<span>▸ <b>${E(nomi[vista] || String(vista).toUpperCase())}</b></span>${p ? `<span>${E(p.nome)}</span><span>DITTE <b>${p.ditte.length}</b></span><span>PARTICELLE <b>${p.particelle.length}</b></span>${p.geo ? `<span>AREE <b>${(p.geo.pezzi || []).length}</b> · <b>${U.fmt(sup, 0)}</b> mq</span>` : ''}` : '<span>nessuna pratica aperta</span>'}<span class="dx ${salvato ? 'ok' : 'wa'}">${salvato ? '● SALVATO' : '○ SALVATAGGIO…'}</span><span>v${E(APP.VERSIONE || '')}</span>`;
+    }
   }
   document.addEventListener('click', async e => {
     const b = e.target.closest('button,[data-v]'); if (!b) return;
     if (b.dataset.v) { APP.vai(b.dataset.v); return; }
     if (b.id === 'hnew') { const p = nuovaPratica(); DB.pratiche.push(p); DB.attiva = p.id; APP.salva(); APP.vai('pratica'); }
-    if (b.id === 'hopen') {
-      const [f] = await APP.scegliFile('.json'); if (!f) return;
-      try {
-        const o = JSON.parse(new TextDecoder().decode(f.buf).replace(/^﻿/, ''));
-        const p = normalizza(o.pratica || o);
-        if (DB.pratiche.some(x => x.id === p.id)) { if (!await APP.conferma('Questa pratica è già presente: aggiungerla come copia?', 'Aggiungi copia')) return; p.id = U.id(); p.nome += ' (copia)'; }
-        DB.pratiche.push(p); DB.attiva = p.id; APP.salva(); APP.vai('pratica'); toast('Pratica aperta');
-      } catch (err) { toast('File non valido: ' + err.message); }
-    }
-    if (b.id === 'hsave') { const p = APP.pr(); APP.scarica(san(p.nome) + '.esproprio.json', JSON.stringify({ tipo: 'ESPROPRI_SISTEM', v: 1, pratica: p }, null, 1), 'application/json'); }
+    if (b.id === 'hopen') APP.importaPratica();
+    if (b.id === 'hsave') APP.esportaPratica(APP.pr());
     if (b.id === 'hfasc') FS.apri(FS.dirPratica(APP.pr()));
     if (b.id === 'hprev') APP.preventivo();
+    if (b.id === 'hskin') { const h = document.documentElement, v = h.getAttribute('data-skin') === 'cad' ? 'chiaro' : 'cad'; h.setAttribute('data-skin', v); try { localStorage.setItem('espropri-skin', v); } catch (e2) { /* niente memoria */ } toast(v === 'cad' ? 'Tema CAD scuro' : 'Tema chiaro'); }
     if (b.id === 'hmfe') APP.mfsEsporta(APP.pr());
     if (b.id === 'hmfi') APP.mfsImporta(APP.pr());
     if (b.id === 'hmfu') APP.mfsAnnulla(APP.pr());
@@ -288,7 +361,7 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
   };
 
   // ---------- Vista: Importa ----------
-  let impDxf = null, impGeo = null, impTab = null, impPdf = null;
+  let impDxf = null, impGeo = null, impTab = null, impPdf = null, impEstr = null;
   APP.viste.importa = (m, p) => {
     m.innerHTML = `<h2>📥 Importa</h2>
 <div class="card"><div class="row"><h3 style="margin:0" class="grow">1 · Disegno DXF / DWG / PDF</h3><button class="s" id="istd" title="Modello DXF con i layer, i testi e le regole che il programma legge senza correzioni">⬇ Standard DXF del piano particellare</button></div>
@@ -732,7 +805,7 @@ ${impPdf.mappaImg ? `<div class="ban" style="margin-top:10px">🔎 <b>Numeri del
         const I = P.interpreta(pg, impPdf.scala, { voci: impPdf.voci, colori: impPdf.colori, numeri: impPdf.numeri || [] });
         impDxf = { nome: impPdf.nome, dxf: I.dxf, ruoli: I.ruoli, opt: { ...opt }, pdf: true };
         impGeo = A.importaDxf(I.dxf, { ...opt, ruoli: I.ruoli, fgDa: I.fgDa });
-        impGeo.origine = 'pdf'; impGeo.scala = impPdf.scala;
+        impGeo.origine = 'pdf'; impGeo.scala = impPdf.scala; impEstr = null;
         const nf = A.fogliDalPiano(impGeo, p.particelle); if (nf) impGeo.avvisi.unshift(`${nf} aree o particelle hanno preso il foglio dall'elenco ditte (mappale presente una sola volta, su un altro foglio)`);
         impPdf.avvisi = [`Scala usata: 1:${impPdf.scala}${impPdf.r.scala && impPdf.r.scala !== impPdf.scala ? ' (nel cartiglio è scritto 1:' + impPdf.r.scala + ')' : impPdf.r.scala ? ' (letta nel cartiglio)' : ' (indicata a mano)'}. Se le superfici non tornano correggi la scala qui sopra e rileggi; dopo l'importazione si corregge anche dalla Tavola grafica.`].concat(I.avvisi);
       } catch (err) { toast('Lettura non riuscita: ' + err.message, 6000); console.error(err); return; }
@@ -821,6 +894,7 @@ ${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento
     const avv = (impPdf && impPdf.avvisi || []).concat(g.avvisi).map(a => `<div class="ban">${E(a)}</div>`);
     el.innerHTML = `<h3>Risultato</h3><div class="ban ok-ban" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span><b>Ultimo passo:</b> controlla le aree qui sotto, poi premi <b>«Usa questo disegno nella pratica»</b>: solo allora il disegno compare nella Tavola grafica e nel piano particellare.</span><button class="p" data-iapp>Usa questo disegno nella pratica</button></div>${avv.length > 4 ? avv.slice(0, 2).join('') + `<details><summary class="mu">Altri ${avv.length - 2} avvisi</summary>${avv.slice(2).join('')}</details>` : avv.join('')}
 <div class="kpi"><div><small>Particelle catastali lette</small><b>${g.part.length}</b></div><div><small>Aree d'intervento</small><b>${g.pezzi.length}</b></div><div><small>Particelle interessate</small><b>${R.filter(r => r.map).length}</b></div></div>
+${sezioneEstratto(g)}
 <div class="tw" style="max-height:45vh"><table class="t"><thead><tr><th>Foglio</th><th>Mappale</th><th class="n">Esproprio</th><th class="n">Servitù ingombro</th><th class="n">Servitù fascia</th><th class="n">Occupazione</th><th>Origine</th></tr></thead><tbody>
 ${R.map(r => `<tr><td>${r.map ? `<input data-rk="${E(r.k)}" data-c="fg" value="${E(r.fg || '')}" style="width:70px" placeholder="?">` : '?'}</td><td>${r.map ? `<input data-rk="${E(r.k)}" data-c="map" value="${E(r.map)}" style="width:90px">` : 'da assegnare'}</td>${['espr', 'servop', 'serv', 'occ'].map(t => `<td class="n">${r[t] ? U.fmt(r[t], 1) : ''}</td>`).join('')}<td class="mu">${[...r.da].map(x => x === 'catasto' ? 'intersezione con particelle' : x === 'a mano' ? 'assegnata a mano' : 'etichetta nel disegno').join(', ')}${impPdf ? ' <span class="tag t-wa">dal PDF – da verificare</span>' : ''}</td></tr>`).join('')}</tbody></table></div>
 ${impPdf ? '<h3>Confronto con il PDF originale</h3><p class="mu">Sotto c\'è la tavola PDF, sopra i contorni delle aree riconosciute (rosso esproprio, viola servitù opere, blu servitù, arancio occupazione) con il mappale assegnato: dove non coincidono, correggi la legenda o la scala e rileggi.</p><div id="povl" style="position:relative;max-width:1100px;border:1px solid #ccd;background:#fff;min-height:60px"><span class="mu" style="padding:8px;display:block">Disegno della pagina in corso…</span></div>' + anteprimaPdf(g, p) : ''}
@@ -828,6 +902,7 @@ ${g.pezzi.some(z => !z.k) ? '<h3>Aree senza particella</h3>' + tabSenza(g.pezzi.
 ${g.part.length ? tabParticelle(g) : ''}
 <div class="row" style="margin-top:10px"><button class="p" id="iapp" data-iapp>Usa questo disegno nella pratica</button><button id="iexd" title="Esporta quello che il programma ha ricostruito, con i suoi layer: lo correggi in CAD e lo reimporti allineato">Esporta DXF da correggere in CAD</button><span class="mu">Le superfici si collegano alle particelle dell'elenco ditte per foglio e mappale.</span></div>`;
     APP._risultato = () => risultatoDxf(el, p);
+    legaEstratto(el, p);
     el.querySelector('#iexd').onclick = () => APP.esportaDxf(p, g, (impDxf && impDxf.nome) || p.nome);
     el.querySelectorAll('[data-rk]').forEach(i => i.onchange = () => {
       const k0 = i.dataset.rk, z = g.pezzi.find(x => x.k === k0); if (!z) return;
@@ -846,6 +921,77 @@ ${g.part.length ? tabParticelle(g) : ''}
       const daPdf = !!impPdf;
       impGeo = null; impDxf = null; impPdf = null; APP.salva(); toast(daPdf ? 'Tavola PDF collegata alla pratica: la trovi in «Tavola grafica»; le superfici si correggono nel piano particellare' : 'Disegno collegato alla pratica: lo trovi in «Tavola grafica»', 6000); APP.vai('tavola');
     });
+  }
+
+  // ---------- Estratto di mappa catastale (Sister): confini e numeri certi sovrapposti alla planimetria di progetto ----------
+  // impEstr: {file: [{nome, tipo, n, fg}], part, altri, metrico, al (allineamento), fatto}
+  function sezioneEstratto(g) {
+    const X = impEstr, al = X && X.al, s = al ? ES.estratto.scala(al.T) : 1;
+    const testoAl = !X ? '' : !al ? `<div class="ban err">Non trovo abbastanza particelle in comune tra la planimetria e l'estratto (servono almeno 2 numeri uguali nella stessa posizione relativa). Controlla che sia il foglio giusto, oppure correggi a mano qualche numero nella tabella sotto e ricarica l'estratto.</div>`
+      : `<div class="kpi"><div><small>Particelle in comune</small><b>${al.n}</b></div><div><small>Scarto medio</small><b>${U.fmt(al.rms, 2)} m</b></div><div><small>Rotazione</small><b>${U.fmt(ES.estratto.rotazione(al.T), 2)}°</b></div><div><small>${X.metrico ? 'Scala vera del progetto' : 'Rapporto di scala'}</small><b>${X.metrico && impPdf ? '1:' + U.fmt(impPdf.scala / s, 0) : U.fmt(s, 4)}</b></div></div>
+${al.n < 4 ? '<div class="ban">Poche particelle in comune: controlla il confronto con il PDF dopo aver applicato l\'estratto.</div>' : ''}
+${X.fatto ? `<div class="ban ok-ban">✔ Estratto applicato: aree d'intervento tagliate sulle particelle dell'estratto, con foglio e mappale presi da lì.${X.diff && X.diff.length ? ' Numeri corretti rispetto alla lettura della planimetria: ' + X.diff.slice(0, 20).map(d => `<b>${E(d.letto)}</b> → <b>${E(d.estratto)}</b>`).join(', ') + (X.diff.length > 20 ? '…' : '') : ''}</div>`
+        : `<div class="row"><button class="p" id="eapp">Applica l'estratto alle aree d'intervento</button></div>`}`;
+    return `<div class="card" style="margin:10px 0"><h3 style="margin-top:0">📐 Estratto di mappa catastale <span class="mu">(facoltativo, consigliato)</span></h3>
+<p class="mu">Se nella planimetria di progetto qualche numero o confine non si legge bene, carica anche l'<b>estratto di mappa</b> scaricato da Sister (meglio in <b>CXF</b>, il formato per Pregeo; vanno bene anche DXF e PDF vettoriale). Il programma riconosce da solo le particelle in comune, sovrappone l'estratto alla planimetria (spostamento, rotazione e scala) e prende dall'estratto <b>confini, numeri e foglio</b>. Puoi caricare più fogli insieme.</p>
+<div class="row"><button id="ecar">Carica estratto di mappa (CXF, DXF, PDF)</button>${X ? ` <button class="s" id="etog">Togli l'estratto</button>` : ''}</div>
+${X ? `<p class="mu" style="margin-top:6px">${X.file.map(f => `${E(f.nome)}: ${f.n} particelle${f.fg ? ' (foglio ' + E(f.fg) + ')' : ''}`).join(' · ')}</p>` + testoAl : ''}</div>`;
+  }
+  async function leggiEstratto(f) {
+    const nome = f.nome, ext = (nome.split('.').pop() || '').toLowerCase(), X = ES.estratto;
+    if (ext === 'cxf') { const r = X.leggiCxf(new TextDecoder('latin1').decode(f.buf), nome.replace(/\.[^.]+$/, '')); return { ...r, metrico: true, fg: r.fogli.map(x => x.fg).filter(Boolean).join(', ') }; }
+    if (ext === 'dxf') {
+      const dxf = ES.dxf.leggi(f.buf), ruoli = {};
+      // i layer dell'estratto (bordi, testi) sono particelle; quelli riconosciuti come servizio no
+      Object.keys(dxf.layers).forEach(l => { const r = A.ruoloLayer(dxf, l); ruoli[l] = r === 'sfondo' || r === 'testi' ? 'part' : r; });
+      const g2 = A.importaDxf(dxf, { ruoli, unita: ES.dxf.fattoreMetri(dxf), scheggia: 0.01 });
+      return { ...X.daGeo(g2), metrico: true, fg: [...new Set(g2.part.map(p => p.fg).filter(Boolean))].join(', ') };
+    }
+    if (ext === 'pdf') {
+      const L = APP.pdfjs(); if (!L) throw new Error('lettore PDF non disponibile');
+      const r = await ES.pdfv.leggi(L, new Uint8Array(f.buf)), pag = r.pagine.slice().sort((a, b) => b.poli.length - a.poli.length)[0];
+      if (!pag || pag.poli.length < 30) throw new Error('il PDF è un\'immagine: scarica l\'estratto in CXF o DXF');
+      const I = ES.pdfv.interpreta(pag, r.scala || 1000, { voci: [], colori: {}, numeri: [] }), ruoli = {};
+      Object.keys(I.dxf.layers).forEach(l => { ruoli[l] = I.ruoli[l] && I.ruoli[l] !== 'sfondo' ? I.ruoli[l] : 'part'; });
+      A.TIPI.forEach(t => Object.keys(ruoli).forEach(l => { if (ruoli[l] === t) ruoli[l] = 'part'; }));
+      const g2 = A.importaDxf(I.dxf, { ruoli, fgDa: I.fgDa, scheggia: 0.01 });
+      return { ...X.daGeo(g2), metrico: !!r.scala, fg: [...new Set(g2.part.map(p => p.fg).filter(Boolean))].join(', ') };
+    }
+    throw new Error('formato non riconosciuto (usa CXF, DXF o PDF)');
+  }
+  function allineaEstratto() {
+    if (!impEstr || !impGeo) return;
+    // con l'estratto in metri veri la scala del progetto può essere sbagliata anche di molto (tavola stampata «adatta alla pagina»)
+    impEstr.al = ES.estratto.allinea(impGeo.part, impEstr.part, { scalaMin: impEstr.metrico ? 0.2 : 0.05, scalaMax: impEstr.metrico ? 5 : 20 });
+  }
+  function legaEstratto(el, p) {
+    const rifai = () => risultatoDxf(el, p), b = el.querySelector('#ecar');
+    if (b) b.onclick = async () => {
+      const F = await APP.scegliFile('.cxf,.dxf,.pdf', true); if (!F || !F.length) return;
+      toast('Lettura dell\'estratto…', 20000);
+      const X = { file: [], part: [], altri: [], metrico: true };
+      for (const f of F) {
+        try { const r = await leggiEstratto(f); X.file.push({ nome: f.nome, n: r.part.length, fg: r.fg }); X.part.push(...r.part); X.altri.push(...(r.altri || [])); X.metrico = X.metrico && r.metrico; }
+        catch (e) { toast(f.nome + ': ' + e.message, 8000); console.error(e); }
+      }
+      if (!X.part.length) { toast('Nessuna particella con il numero negli estratti caricati', 6000); return; }
+      impEstr = X; allineaEstratto(); toast(impEstr.al ? `Estratto sovrapposto: ${impEstr.al.n} particelle in comune` : 'Estratto letto, ma non riesco a sovrapporlo', 6000); rifai();
+    };
+    const t = el.querySelector('#etog'); if (t) t.onclick = () => { if (impEstr && impEstr.fatto && impEstr.prima) { impGeo = impEstr.prima.geo; if (impPdf) impPdf.scala = impEstr.prima.scala; } impEstr = null; rifai(); };
+    const a = el.querySelector('#eapp'); if (a) a.onclick = () => {
+      const X = impEstr, al = X && X.al; if (!al) return;
+      const prima = { geo: U.clone(impGeo), scala: impPdf ? impPdf.scala : null };
+      let T = al.T; const s = ES.estratto.scala(T);
+      // estratto in metri: la planimetria si riporta alla scala vera (le superfici diventano quelle reali)
+      if (X.metrico && Math.abs(s - 1) > 0.002) {
+        A.scalaGeo(impGeo, 1 / s); T = T.map(v => v / s);
+        if (impPdf) { impPdf.scala = Math.round(impPdf.scala / s * 10) / 10; impGeo.scala = impPdf.scala; }
+      }
+      const r = ES.estratto.applica(impGeo, X, T, { scheggia: (impDxf && impDxf.opt && impDxf.opt.scheggia) ?? 0.5 });
+      r.geo.avvisi.unshift(`Estratto di mappa applicato (${X.file.map(f => f.nome).join(', ')}): ${al.n} particelle in comune, scarto medio ${U.fmt(al.rms, 2)} m${X.metrico && Math.abs(s - 1) > 0.002 ? `, planimetria riportata alla scala vera${impPdf ? ' 1:' + U.fmt(impPdf.scala, 0) : ''}` : ''}`);
+      impGeo = r.geo; X.fatto = true; X.diff = r.differenze; X.prima = prima;
+      toast('Estratto applicato: controlla le aree e poi «Usa questo disegno nella pratica»', 6000); rifai();
+    };
   }
 
   function vistaTabella(el, p) {

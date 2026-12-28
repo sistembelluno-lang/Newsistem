@@ -16,7 +16,7 @@ put('/*STILE*/', null, leggi(path.join(src, 'stile.css')));
 put('/*REPORT-CSS-INIZIO (da src/report.css)*/', '/*REPORT-CSS-FINE*/', leggi(path.join(root, 'src', 'report.css')).trim());
 put('/*TEMA-INIZIO (da src/tema.css)*/', '/*TEMA-FINE*/', leggi(path.join(root, 'src', 'tema.css')).trim());
 // Il tema rende la barra alta 62 px: la colonna di sinistra resta sotto la barra
-put('/*STILE-DOPO*/', null, '.nav{top:62px}\n' + leggi(path.join(src, 'aspetto.css')));
+put('/*STILE-DOPO*/', null, '.nav{top:62px}\n' + leggi(path.join(src, 'aspetto.css')) + '\n' + leggi(path.join(src, 'cad.css')));
 const lib = f => leggi(path.join(root, 'node_modules', f));
 // SDK Anthropic impacchettato per la pagina (window.AnthropicSDK)
 function sdkAnthropic() {
@@ -41,7 +41,7 @@ if (demo > 0) {
   const es = path.join(root, 'espropri', 'esempi');
   moduli += '\nwindow.__DEMO=' + JSON.stringify({ dxf: leggi(path.join(es, 'esempio.dxf')), csv: leggi(path.join(es, 'ditte.csv')) }) + ';';
 }
-moduli += '\nAPP.avvia();';
+moduli += '\nAPP.VERSIONE=' + JSON.stringify(require(path.join(root, 'package.json')).version) + ';\nAPP.avvia();';
 html = html.replace('<script>/*LIBRERIE*/</script>', () => '<script>\n' + script(librerie) + '\n</script>')
   .replace('/*PDFWORKER*/', () => script(worker)).replace('/*OCRWORKER*/', () => script(ocrWorker)).replace('/*OCRCORE*/', () => script(ocrCore)).replace('/*OCRENG*/', () => ocrEng).replace('<script>/*MODULI*/</script>', () => '<script>\n' + script(moduli) + '\n</script>');
 const out = demo > 0 ? path.resolve(process.argv[demo + 1]) : path.join(root, 'Espropri.html');
