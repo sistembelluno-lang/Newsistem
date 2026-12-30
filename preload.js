@@ -25,4 +25,5 @@ contextBridge.exposeInMainWorld('desktop', {
   fsApriFile: (rel) => ipcRenderer.invoke('fs:apriFile', rel),
   pdfDati: (opt) => ipcRenderer.invoke('pdf:dati', opt),
   dwg: (nome, dati) => ipcRenderer.invoke('dwg:converti', nome, dati),
+  apriFile: (nome, dati) => ipcRenderer.invoke('file:apri', nome, dati),
 });

@@ -149,7 +149,8 @@
           }
         }
         const nb = v(97); for (let a = 0; a < nb; a++) v(330);
-        if (pts.length >= 3) anelli.push(pts);
+        // i contorni «riquadro di testo» (bit 8) sono i buchi lasciati attorno alle scritte: non sono confini
+        if (pts.length >= 3 && !(tipo & 8)) anelli.push(pts);
       }
       return anelli;
     }
@@ -309,10 +310,14 @@
   // (un piano particellare in metri va da qualche decina di metri a qualche decina di chilometri)
   D.fattoreMetri = dxf => {
     const k = { 1: 0.0254, 2: 0.3048, 4: 0.001, 5: 0.01, 6: 1, 14: 0.1 }[dxf.unita];
-    if (k) return k;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     dxf.poli.forEach(p => p.pts.forEach(q => { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }));
     const s = Math.max(x1 - x0, y1 - y0);
+    // Unità dichiarata non credibile: molti modelli CAD nascono in millimetri ma si disegna in metri. Un piano
+    // particellare largo meno di 5 m (o più di 2000 km) con l'unità dichiarata, ma tra 5 m e 200 km letto in metri,
+    // è in metri.
+    if (k && k !== 1 && isFinite(s) && (s * k < 5 || s * k > 2e6) && s >= 5 && s <= 2e5) { dxf.unitaCorretta = true; return 1; }
+    if (k) return k;
     return isFinite(s) && s > 2e5 && s < 2e8 ? 0.001 : 1;
   };
 

@@ -250,6 +250,17 @@ function trovaOda() {
   }
   return '';
 }
+// Modelli (DXF, guida HTML) aperti direttamente con il programma associato (CAD, browser): copia in una cartella
+// temporanea e apertura; se nessun programma è associato all'estensione torna il messaggio d'errore
+ipcMain.handle('file:apri', async (e, nome, dati) => {
+  const safe = path.basename(String(nome || 'modello.dxf')).replace(/[\\/:*?"<>|]+/g, '_');
+  if (!/\.(dxf|html)$/i.test(safe)) return 'estensione non ammessa';
+  const dir = path.join(os.tmpdir(), 'ESPROPRI_SISTEM');
+  fs.mkdirSync(dir, { recursive: true });
+  const f = path.join(dir, safe);
+  fs.writeFileSync(f, typeof dati === 'string' ? dati : Buffer.from(dati));
+  return shell.openPath(f);
+});
 ipcMain.handle('dwg:converti', async (e, nome, dati) => {
   const exe = trovaOda();
   if (!exe) return { ok: false, error: 'Per leggere i DWG installa «ODA File Converter» (gratuito, opendesign.com) oppure salva il disegno come DXF da AutoCAD/BricsCAD/QCAD.' };

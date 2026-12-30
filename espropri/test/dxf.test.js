@@ -104,3 +104,36 @@ test('unità: millimetri dichiarati o dedotti dalle dimensioni', () => {
   assert.equal(D.fattoreMetri({ unita: 0, poli: [{ pts: [[0, 0], [600000, 300000]] }] }), 0.001);
   assert.equal(D.fattoreMetri({ unita: 0, poli: [{ pts: [[1700000, 5100000], [1700600, 5100300]] }] }), 1);
 });
+
+test('aree confinanti con linee aperte che chiudono sulle vicine, riquadri dei testi nel tratteggio, legenda, unità in mm non credibile', () => {
+  // area A chiusa 0..10 x 0..10; area B disegnata aperta sopra A (chiude sul lato superiore di A)
+  const A1 = lw('Esproprio', rett(0, 0, 10, 10));
+  const B1 = lw('Esproprio', [[0, 10], [0, 20], [10, 20], [10, 10]], false);
+  // tratteggio su A con un riquadro di testo (bit 8) attorno al numero
+  const h = [[0, 'HATCH'], [8, 'Esproprio'], [10, 0], [20, 0], [2, 'ANSI31'], [70, 0], [71, 1], [91, 2],
+    [92, 7], [72, 0], [73, 1], [93, 4], ...rett(0, 0, 10, 10).flatMap(p => [[10, p[0]], [20, p[1]]]), [97, 0],
+    [92, 9], [72, 0], [73, 1], [93, 4], ...rett(4, 4, 6, 6).flatMap(p => [[10, p[0]], [20, p[1]]]), [97, 0],
+    [75, 1], [76, 1], [98, 1], [10, 1], [20, 1]];
+  // legenda: cornice, campione e scritte
+  const cor = lw('Esproprio', rett(30, 0, 50, 10)), camp = lw('Esproprio', rett(32, 2, 36, 4));
+  const src = dxf({ ent: [A1, B1, h, cor, camp, txt('Mappale', 5, 5, '241'), txt('Mappale', 5, 15, '239'), txt('Mappale', 32, 8, 'LEGENDA'), txt('Mappale', 37, 3, 'ESPROPRIO')] })
+    .replace("'$INSUNITS', '70', '6'", '').replace('$INSUNITS\n70\n6', '$INSUNITS\n70\n4');
+  const d = D.leggi(src);
+  assert.equal(D.fattoreMetri(d), 1);
+  const r = A.importaDxf(d, {});
+  const m = {}; r.pezzi.forEach(p => { m[p.map] = (m[p.map] || 0) + p.a; });
+  assert.deepEqual(Object.keys(m).sort(), ['239', '241']);
+  assert.ok(Math.abs(m['241'] - 100) < 0.01, 'il riquadro del testo non è un buco: ' + m['241']);
+  assert.ok(Math.abs(m['239'] - 100) < 0.01);
+});
+
+test('esempio base e tipologico dello standard: si leggono senza avvisi', () => {
+  const d = D.leggi(ES.standard.dxf({ base: true }));
+  const r = A.importaDxf(d, {});
+  assert.deepEqual(r.avvisi, []);
+  assert.equal(r.part.length, 5);
+  const m = {}; r.pezzi.forEach(p => { m[p.tipo + ' ' + p.map] = Math.round((m[p.tipo + ' ' + p.map] || 0) + p.a); });
+  assert.deepEqual(m, { 'espr 103': 840, 'espr 104': 840, 'espr 101': 1120, 'espr 102': 560, 'servop 100': 9, 'serv 100': 591, 'serv 101': 108, 'occ 103': 1200, 'occ 104': 1200 });
+  const t = A.importaDxf(D.leggi(ES.standard.dxf({ esempio: false })), {});
+  assert.equal(t.part.length + t.pezzi.length, 0);
+});

@@ -96,7 +96,40 @@
     const testo = (layer, x, y, t, h, centro = true, rot = 0) => { ent.push('0', 'TEXT', '8', layer, '10', f(x), '20', f(y), '30', '0', '40', f(h), '1', t, '7', 'ESPROPRI'); if (rot) ent.push('50', f(rot)); if (centro) ent.push('72', '1', '73', '2', '11', f(x), '21', f(y), '31', '0'); };
     const rett = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
-    if (opt.esempio !== false) {
+    if (opt.base) {
+      // Esempio base: pochi elementi, uno per tipo, ciascuno con la sua nota (le note stanno sul layer TOPONIMI, che
+      // il programma non legge). Si copia nel proprio disegno con i layer già pronti.
+      const nota = (x, y, righe, h = 1.6) => righe.forEach((t, i) => testo('TOPONIMI', x, y - i * h * 1.6, t, h, false));
+      poli('FOGLI', [[20, 20], [290, 20], [290, 280], [20, 280]]);
+      testo('FOGLI', 60, 268, 'FOGLIO 10', 5);
+      // strada esistente senza numero, larga 20 m
+      poli('STRADE_ACQUE', rett(20, 140, 290, 160)); testo('TOPONIMI', 230, 149, 'Via Roma - strada esistente (senza numero)', 2, true);
+      // particelle: sopra la strada 100 e 101 (con la piccola 102), sotto 103 e 104
+      const P = [['100', rett(20, 160, 120, 280), 2], ['101', [[120, 160], [290, 160], [290, 280], [175, 280], [175, 240], [120, 240]], 2], ['102', rett(120, 240, 175, 280), 1.2],
+        ['103', rett(20, 20, 145, 140), 2], ['104', rett(145, 20, 290, 140), 2]];
+      const lp = { 100: [70, 250], 101: [230, 215], 102: [160, 270], 103: [60, 100], 104: [230, 100] };
+      P.forEach(([n, pts, h]) => { poli('PARTICELLE', pts); testo('PARTICELLE_NUMERI', lp[n][0], lp[n][1], n, h); });
+      // fabbricato nella 100 con retino facoltativo
+      poli('FABBRICATI', rett(40, 220, 60, 236)); poli('RETINI', rett(40, 220, 60, 236));
+      // opera: strada nuova nord-sud, asse a x = 145
+      poli('OPERA_PROGETTO', [[145, 18], [145, 282]], false); testo('TOPONIMI', 145.8, 60, 'asse strada di progetto', 1.6, false, 90);
+      // esproprio: due polilinee chiuse larghe 14 m, a cavallo dei confini (il programma le divide per particella)
+      poli('ESPROPRIO', rett(138, 20, 152, 140)); poli('ESPROPRIO', rett(138, 160, 152, 280));
+      // occupazione temporanea per il cantiere: 10 m per lato (dove c'è l'esproprio vale l'esproprio)
+      poli('OCCUPAZIONE_TEMPORANEA', rett(128, 20, 138, 140)); poli('OCCUPAZIONE_TEMPORANEA', rett(152, 20, 162, 140));
+      // condotta in servitù nelle 100 e 101: fascia di 6 m e pozzetto 3 x 3 (ingombro)
+      poli('SERVITU_FASCIA', rett(20, 197, 138, 203)); poli('SERVITU_INGOMBRO_OPERE', rett(75, 198.5, 78, 201.5));
+      // quota della larghezza dell'esproprio
+      linea('QUOTE', [138, 120], [152, 120]); testo('QUOTE', 145, 121.6, '14,00', 1.5);
+      // richiami delle ditte (numero di piano)
+      [[1, [100, 182], [140, 182]], [2, [195, 182], [150, 182]], [3, [100, 60], [134, 60]], [4, [190, 60], [158, 60]]].forEach(([n, c, a]) => { cerchio('RICHIAMI_DITTE', c, 4); testo('RICHIAMI_DITTE', c[0], c[1], String(n), 2.5); const d = Math.hypot(a[0] - c[0], a[1] - c[1]); poli('RICHIAMI_DITTE', [[c[0] + (a[0] - c[0]) * 4 / d, c[1] + (a[1] - c[1]) * 4 / d], a], false); });
+      // note
+      nota(24, 136, ['PARTICELLE: polilinea chiusa per ogni particella,', 'numero DENTRO su PARTICELLE_NUMERI']);
+      nota(24, 212, ['SERVITU_FASCIA: fascia chiusa (6 m)', 'SERVITU_INGOMBRO_OPERE: pozzetto 3x3']);
+      nota(165, 275, ['ESPROPRIO: polilinea chiusa, anche', 'a cavallo di più particelle'], 1.4);
+      nota(165, 36, ['OCCUPAZIONE_TEMPORANEA: polilinee chiuse;', 'le sovrapposizioni con l\'esproprio si tolgono da sole']);
+      nota(24, 30, ['RICHIAMI_DITTE: cerchio con il numero di piano (non letto)']);
+    } else if (opt.esempio !== false) {
       const ex = S.esempio();
       // Fogli: limite e scritte
       poli('FOGLI', [[ex.xFoglio, 18], [ex.xFoglio, 282]], false);
@@ -156,6 +189,20 @@
   };
 
   // Guida allo standard in HTML (stessa fonte dei layer del modello)
+  // Disegno SVG dell'esempio base, letto dal DXF stesso (così figura e file non possono divergere)
+  S.svgBase = () => {
+    const d = ES.dxf.leggi(S.dxf({ base: true })), E = ES.U.esc;
+    const aci = { 1: '#e02020', 2: '#c9a800', 4: '#00a0b4', 5: '#2040e0', 6: '#d000d0', 7: '#222', 8: '#888', 30: '#ff7f00' };
+    const col = {}; S.LAYER.forEach(([n, c]) => { col[n] = aci[c] || '#000'; });
+    const pieni = { ESPROPRIO: .35, OCCUPAZIONE_TEMPORANEA: .3, SERVITU_FASCIA: .3, SERVITU_INGOMBRO_OPERE: .6, FABBRICATI: .25, STRADE_ACQUE: .12 };
+    const y = v => (297 - v).toFixed(2), pts = a => a.map(q => q[0].toFixed(2) + ',' + y(q[1])).join(' ');
+    const g = d.poli.filter(p => !/^(CARTIGLIO|LEGENDA)$/.test(p.layer)).map(p => { const c = col[p.layer] || '#000', f = pieni[p.layer];
+      return `<${p.chiusa ? 'polygon' : 'polyline'} points="${pts(p.pts)}" fill="${f ? c : 'none'}" fill-opacity="${f || 0}" stroke="${c}" stroke-width="${p.layer === 'PARTICELLE' ? .8 : .5}"${p.layer === 'OPERA_PROGETTO' ? ' stroke-dasharray="4 2"' : p.layer === 'FOGLI' ? ' stroke-dasharray="6 1.5 1 1.5"' : ''}/>`; }).join('');
+    const t = d.testi.filter(x => !/^(CARTIGLIO|LEGENDA)$/.test(x.layer)).map(x => { const cx = x.cx != null ? x.cx : x.x, cy = x.cy != null ? x.cy : x.y, h = x.h || 2;
+      return `<text x="${cx.toFixed(2)}" y="${(297 - cy).toFixed(2)}" font-size="${(h * 1.15).toFixed(2)}" text-anchor="middle" dominant-baseline="middle" fill="${x.layer === 'TOPONIMI' ? '#555' : col[x.layer] || '#000'}"${x.rot ? ` transform="rotate(${-x.rot} ${cx.toFixed(2)} ${(297 - cy).toFixed(2)})"` : ''}>${E(x.t)}</text>`; }).join('');
+    return `<svg viewBox="14 12 282 272" style="width:100%;max-width:860px;border:1px solid #ccd3dd;background:#fff" xmlns="http://www.w3.org/2000/svg" font-family="Arial,sans-serif">${g}${t}</svg>`;
+  };
+
   S.guidaHtml = () => {
     const E = ES.U.esc;
     const aci = { 1: '#ff0000', 2: '#e6c700', 4: '#00b4c8', 5: '#0000ff', 6: '#ff00ff', 7: '#222222', 8: '#808080', 30: '#ff7f00' };
@@ -163,6 +210,14 @@
 <style>body{font:14px/1.5 "Segoe UI",system-ui,sans-serif;max-width:900px;margin:24px auto;padding:0 16px;color:#1c2330}h1{font-size:22px}h2{font-size:17px;margin-top:22px}table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid #ccd3dd;padding:5px 7px;text-align:left;vertical-align:top}th{background:#eef2f8}code{background:#f2f4f7;padding:1px 4px;border-radius:4px}.sw{display:inline-block;width:14px;height:14px;border:1px solid #555;vertical-align:middle;margin-right:6px}@media print{body{margin:0}}</style></head><body>
 <h1>Standard DXF per i piani particellari</h1>
 <p>Modello base <code>Standard_Piano_Particellare.dxf</code> (formato DXF R12, apribile con qualsiasi CAD): layer, colori, tipi di linea, stile dei testi, cornice A3 in scala 1:1000, cartiglio, legenda e un esempio completo di svincolo a rotatoria (strada statale esistente in curva, rotatoria e due rami nuovi in curva, 36 particelle irregolari su due fogli, case, esproprio, occupazione temporanea attorno al cantiere, condotta in servitù con i pozzetti, richiami delle ditte). Un piano disegnato con queste regole si legge in ESPROPRI_SISTEM senza correzioni.</p>
+<h2>Esempio base (Esempio_Base_Piano_Particellare.dxf)</h2>
+<p>Un elemento per tipo, con una nota accanto a ciascuno. Si copia nel proprio disegno (in CAD: apri l'esempio, seleziona tutto, <code>Ctrl+C</code>, nel tuo disegno <code>Ctrl+V</code> o «Incolla con punto base» 0,0): arrivano anche i layer con i nomi, i colori e i tipi di linea giusti. Poi cancelli gli oggetti dell'esempio e disegni sui layer rimasti.</p>
+${S.svgBase()}
+<ul><li><b>Particelle</b> 100, 101, 102 (piccola, testo 1,2), 103, 104: polilinee chiuse su <code>PARTICELLE</code>, numero dentro su <code>PARTICELLE_NUMERI</code>.</li>
+<li><b>Foglio</b>: scritta «FOGLIO 10» su <code>FOGLI</code>. <b>Strada esistente</b> senza numero su <code>STRADE_ACQUE</code>.</li>
+<li><b>Esproprio</b> (rosso): due rettangoli larghi 14 m a cavallo dei confini; il programma li divide sulle particelle 101, 102, 103 e 104.</li>
+<li><b>Occupazione temporanea</b> (arancio): 10 m per lato del cantiere a sud della strada. <b>Servitù</b> (blu) attraverso le 100 e 101, con il <b>pozzetto</b> (magenta) nella 100.</li>
+<li>Richiami delle ditte, quota, note, legenda e cartiglio sono sui layer di servizio: il programma non li conta.</li></ul>
 <h2>Regole di disegno</h2><ol>
 <li><b>Unità: metri</b>, coordinate reali (1 unità = 1 m). Si può lavorare anche nelle coordinate catastali o Gauss-Boaga: contano solo le distanze.</li>
 <li><b>Particelle e aree d'intervento: sempre polilinee chiuse</b> sul layer giusto. Le aree possono stare a cavallo di più particelle: il programma le divide particella per particella.</li>
@@ -170,7 +225,9 @@
 <li><b>Foglio</b>: una scritta <code>FOGLIO 10</code> dentro l'area di ogni foglio (layer <code>FOGLI</code>), oppure il foglio nell'etichetta della particella.</li>
 <li>Una superficie per tipo: esproprio, servitù-ingombro opere, servitù-fascia, occupazione temporanea. Se due aree si sovrappongono si conta una volta sola, nel tipo più importante (esproprio, poi ingombro opere, poi fascia, poi occupazione).</li>
 <li>Retini e campiture sono facoltativi (layer <code>RETINI</code> o sul layer dell'area): il programma legge le aree dalle polilinee.</li>
-<li>Cartiglio, legenda, quote, toponimi e richiami delle ditte stanno sui loro layer: il programma non li legge come particelle o numeri.</li></ol>
+<li>Cartiglio, legenda, quote, toponimi e richiami delle ditte stanno sui loro layer: il programma non li legge come particelle o numeri.</li>
+<li>Se usi layer tuoi (es. «Esproprio» e «Mappale»): va bene lo stesso, scegli l'uso di ogni layer nella schermata Importa. Il programma accetta anche aree disegnate con polilinee aperte che chiudono sui lati delle aree vicine, aree solo tratteggiate e una legenda sullo stesso layer (riconosce il riquadro con la scritta «LEGENDA»), ma i layer dello standard evitano ogni dubbio.</li>
+<li>Nel file imposta le unità in metri (comando UNITS / UNITÀ → «Unità di inserimento: metri»). Se il file dichiara millimetri ma il disegno è chiaramente in metri, il programma lo legge in metri e lo segnala.</li></ol>
 <h2>Layer</h2><table><thead><tr><th>Layer</th><th>Colore</th><th>Linea</th><th>Per il programma</th><th>Cosa contiene</th></tr></thead><tbody>
 ${S.LAYER.map(([n, c, lt, r, d]) => `<tr><td><code>${E(n)}</code></td><td><span class="sw" style="background:${aci[c] || '#000'}"></span>${c}</td><td>${E(lt)}</td><td>${E(r)}</td><td>${E(d)}</td></tr>`).join('')}</tbody></table>
 <h2>Testi (stile ESPROPRI, Arial)</h2><table><thead><tr><th>Testo</th><th>Altezza (m a 1:1000 = mm sulla carta)</th></tr></thead><tbody>${S.TESTI.map(([t, h]) => `<tr><td>${E(t)}</td><td>${String(h).replace('.', ',')}</td></tr>`).join('')}</tbody></table>

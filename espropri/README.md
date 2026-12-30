@@ -79,6 +79,11 @@ fascicolo), i modelli e le funzioni si allargheranno nelle prossime versioni.
    di svincolo a rotatoria (strada esistente in curva, rami in curva, particelle su due fogli, case, esproprio,
    occupazione, condotta in servitù con pozzetti, richiami delle ditte), con la sua guida in PDF e HTML. Il programma
    legge anche le scritte «FOGLIO n» dei DXF e ignora i layer di servizio (richiami, cartiglio, legenda, quote).
+   **Novità 1.22.1**: lettura DXF migliorata per i disegni semplici con layer propri: aree disegnate con polilinee
+   aperte che chiudono sui lati delle aree vicine, tratteggi con i riquadri attorno ai testi, legenda sullo stesso
+   layer (esclusa dal conteggio), file dichiarati in millimetri ma disegnati in metri. In Importa, accanto alla guida
+   dello standard, l'**Esempio DXF** (un elemento per tipo, da copiare nel proprio disegno) e il **Tipologico DXF**
+   (layer, cornice, cartiglio e legenda pronti): nel programma installato si aprono direttamente nel CAD.
    **Novità 1.22**: nuova sezione **Informazioni utili** dentro «Normativa e info utili»: oltre 70 schede pratiche
    (soggetti, beni, accordi e partecipazione, vincolo, pubblica utilità, procedura ordinaria e accelerata, accesso e
    occupazione, acquisizione sanante, indennità: valore venale, edificabilità, aree agricole, art. 33, art. 44,

@@ -61,6 +61,8 @@
     const ruolo = l => (opt.ruoli && opt.ruoli[l]) || A.ruoloLayer(dxf, l);
     const avvisi = [];
     const chiusi = { part: [], espr: [], servop: [], serv: [], occ: [] }, aperte = [], sfondo = [], chiusePart = [], aperteAree = { espr: [], servop: [], serv: [], occ: [] };
+    // contorni chiusi e dei tratteggi di ogni tipo d'area: servono se nello stesso tipo ci sono anche linee aperte
+    const anelliAree = { espr: [], servop: [], serv: [], occ: [] };
     dxf.poli.forEach(p => {
       const r = ruolo(p.layer);
       if (r === 'ignora' || r === 'testi') return;
@@ -70,6 +72,7 @@
         const R = p.anelli.map(a => G.pulisci(a)).filter(Boolean);
         const M = R.length === 1 ? [[R[0]]] : G.pariDispari(R);
         M.forEach(P => { if (r === 'part') chiusePart.push({ layer: p.layer, pts: P[0], chiusa: true, buchi: P.slice(1) }); else chiusi[r].push({ layer: p.layer, poly: P }); });
+        if (anelliAree[r]) R.forEach(a => anelliAree[r].push({ layer: p.layer, pts: a, chiusa: true }));
         return;
       }
       if (r === 'sfondo') { sfondo.push({ layer: p.layer, pts: p.pts, chiusa: p.chiusa }); return; }
@@ -82,19 +85,22 @@
       }
       const q = p.chiusa || Math.hypot(p.pts[0][0] - p.pts[p.pts.length - 1][0], p.pts[0][1] - p.pts[p.pts.length - 1][1]) <= opt.tol ? G.pulisci(p.pts) : null;
       if (q && r === 'part') chiusePart.push({ layer: p.layer, pts: q, chiusa: true });
-      else if (q) chiusi[r].push({ layer: p.layer, poly: [q] });
+      else if (q) { chiusi[r].push({ layer: p.layer, poly: [q] }); anelliAree[r].push({ layer: p.layer, pts: q, chiusa: true }); }
       else if (r !== 'part') aperteAree[r].push(p);
     });
     // Aree d'intervento disegnate a tratti (LINE, polilinee aperte o con un piccolo spazio prima della chiusura):
     // si ricostruiscono i contorni; quello che resta aperto si disegna ma non si conta
     A.TIPI.forEach(r => {
       const L = aperteAree[r]; if (!L.length) return;
-      const facce = G.poligonizza(L, opt.tol, opt.spazio);
-      facce.forEach(P => chiusi[r].push({ layer: L[0].layer, poly: P }));
+      // Le linee aperte spesso chiudono appoggiandosi ai contorni chiusi vicini (aree confinanti disegnate una dopo
+      // l'altra, con il lato in comune tracciato una volta sola): si ricostruiscono tutte le aree del tipo insieme,
+      // contorni chiusi e dei tratteggi compresi, e le facce trovate prendono il posto dei contorni originali
+      const facce = G.poligonizza(L.concat(anelliAree[r]), opt.tol, opt.spazio);
+      if (facce.length) chiusi[r] = facce.map(P => ({ layer: L[0].layer, poly: P }));
       const usate = new Set(); facce.forEach(P => P.forEach(a => a.forEach(v => usate.add(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100)))));
       const rimaste = L.filter(p => !p.pts.every(v => usate.has(Math.round(v[0] * 100) + ',' + Math.round(v[1] * 100))));
       rimaste.forEach(p => sfondo.push({ layer: p.layer, pts: p.pts, chiusa: false }));
-      if (facce.length) avvisi.push(`Layer «${L[0].layer}»: ${facce.length} ${facce.length === 1 ? 'area ricostruita' : 'aree ricostruite'} da linee non chiuse`);
+      if (facce.length) avvisi.push(`Layer «${L[0].layer}»: aree ricostruite unendo linee aperte e contorni chiusi (${facce.length})`);
       if (rimaste.length) avvisi.push(`Layer «${L[0].layer}»: ${rimaste.length} ${rimaste.length === 1 ? 'linea non chiusa disegnata' : 'linee non chiuse disegnate'} ma non conteggiate`);
     });
     // Confini catastali disegnati a tratti: si ricostruiscono i poligoni
@@ -112,6 +118,19 @@
     // punto d'inserimento fuori dalla sua particella)
     const testi = dxf.testi.filter(t => ruolo(t.layer) !== 'ignora' && !A.scritteFoglio([t]).length)
       .map(t => (t.cx != null ? { ...t, x: t.cx, y: t.cy, x0: t.x, y0: t.y } : t));
+    // Legenda disegnata sugli stessi layer (riquadro con «LEGENDA» e campioni di tratteggio): non è un'area
+    {
+      const leg = dxf.testi.filter(t => /^\s*legenda\b/i.test(t.t)).map(t => (t.cx != null ? { x: t.cx, y: t.cy, h: t.h } : t));
+      if (leg.length) {
+        const cornici = [];
+        Object.keys(chiusi).forEach(r => chiusi[r].forEach(p => { if (leg.some(t => G.inPoly(t.x, t.y, p.poly))) cornici.push(G.bboxPts(p.poly[0])); }));
+        const dentroCornice = p => { const b = G.bboxPts(p.poly[0]); return cornici.some(c => b[0] >= c[0] - 1e-6 && b[1] >= c[1] - 1e-6 && b[2] <= c[2] + 1e-6 && b[3] <= c[3] + 1e-6); };
+        const conNumero = p => testi.some(t => A.etichetta(t.t, opt) && G.inPoly(t.x, t.y, p.poly));
+        let tolti = 0;
+        Object.keys(chiusi).forEach(r => { const n = chiusi[r].length; chiusi[r] = chiusi[r].filter(p => !(dentroCornice(p) && !conNumero(p))); tolti += n - chiusi[r].length; });
+        if (tolti) avvisi.push(`Legenda riconosciuta: ${tolti} ${tolti === 1 ? 'contorno escluso' : 'contorni esclusi'} dal conteggio`);
+      }
+    }
     const assegna = (polys, filtro) => {
       polys.forEach(p => { p.b = G.bboxPts(p.poly[0]); p.a = G.areaPoly(p.poly); p.testi = []; });
       testi.forEach(t => {

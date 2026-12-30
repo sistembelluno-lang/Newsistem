@@ -364,7 +364,7 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
   let impDxf = null, impGeo = null, impTab = null, impPdf = null, impEstr = null;
   APP.viste.importa = (m, p) => {
     m.innerHTML = `<h2>📥 Importa</h2>
-<div class="card"><div class="row"><h3 style="margin:0" class="grow">1 · Disegno DXF / DWG / PDF</h3><button class="s" id="istd" title="Modello DXF con i layer, i testi e le regole che il programma legge senza correzioni">⬇ Standard DXF del piano particellare</button></div>
+<div class="card"><div class="row"><h3 style="margin:0" class="grow">1 · Disegno DXF / DWG / PDF</h3><button class="s" id="istd" title="Guida allo standard: layer, colori, testi e regole che il programma legge senza correzioni">📘 Standard DXF (guida)</button><button class="s" id="iesb" title="Esempio base in DXF: un elemento per tipo con la sua nota, da copiare nel tuo disegno">🗺️ Esempio DXF</button><button class="s" id="itip" title="Tipologico DXF: layer, cornice A3 1:1000, cartiglio e legenda pronti, senza disegno, da aprire nel CAD e usare come base">📐 Tipologico DXF</button></div>
 <p class="mu">Il disegno può contenere le <b>aree d'intervento già tagliate</b> sui limiti di particella con dentro il numero della particella originaria (es. «100», «Fg.1 100»), oppure il <b>layer delle particelle catastali</b> con i numeri e le aree d'intervento intere: il programma divide da solo per particella. Le sovrapposizioni si tolgono per priorità: esproprio, servitù ingombro opere, servitù fascia, occupazione.</p>
 <p class="mu">Se la tavola c'è solo in <b>PDF</b> (esportato dal CAD, non scansionato) il programma la legge «a occhio»: cerca la legenda e i suoi simboli (colori, tratteggi), riconosce le aree con lo stesso aspetto, i confini e i numeri delle particelle, la scala e i fogli. È una <b>proposta da verificare</b>: le superfici dedotte si correggono poi nel piano particellare con quelle misurate.</p>
 <div class="row"><button class="p" id="idxf">Scegli DXF, DWG o PDF…</button><span class="mu" id="idxfn">${impPdf ? E(impPdf.nome) : impDxf ? E(impDxf.nome) : ''}</span></div>
@@ -374,11 +374,22 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
 <div class="row"><button class="p" id="itab">Scegli Excel o CSV…</button><span class="mu" id="itabn">${impTab ? E(impTab.nome) : ''}</span></div>
 <div id="itabv"></div></div>
 <div class="card"><h3 style="margin-top:0">Situazione della pratica</h3>${riepilogoImport(p)}</div>`;
-    m.querySelector('#istd').onclick = () => {
-      APP.scarica('Standard_Piano_Particellare.dxf', ES.standard.dxf(), 'application/dxf');
-      APP.scarica('Standard_DXF_Piano_Particellare.html', ES.standard.guidaHtml(), 'text/html');
-      APP.dlg('Standard DXF del piano particellare', `<p>Scaricati il modello <b>Standard_Piano_Particellare.dxf</b> e la sua guida.</p><ul style="margin:6px 0 8px 18px"><li>Unità in <b>metri</b>, cornice A3 in scala 1:1000, cartiglio e legenda.</li><li>Layer: ${ES.standard.LAYER.slice(0, 7).map(l => '<code>' + l[0] + '</code>').join(', ')} e i layer di servizio (richiami, toponimi, quote, legenda, cartiglio).</li><li>Particelle e aree sempre <b>polilinee chiuse</b>; il numero dentro la particella; «FOGLIO n» dentro ogni foglio.</li></ul><p class="mu">Cancella l'esempio, disegna il piano e importalo qui con unità «metri»: si legge senza correzioni.</p>`, [{ t: 'OK', v: 'ok', p: true }]);
+    // Modelli: nel programma installato si aprono con il CAD (o il browser) associato; altrimenti, o a richiesta, si scaricano
+    const modello = async (nome, dati, mime, descr) => {
+      if (window.desktop && window.desktop.apriFile) {
+        const v = await APP.dlg(nome, `<p>${descr}</p>`, [{ t: nome.endsWith('.html') ? 'Apri' : 'Apri nel CAD', v: 'apri', p: true }, { t: 'Salva il file', v: 'salva' }, { t: 'Chiudi', v: '' }]);
+        if (v === 'apri') { const err = await window.desktop.apriFile(nome, dati); if (err) { APP.toast('Nessun programma associato ai file .' + nome.split('.').pop() + ': il file viene salvato'); APP.scarica(nome, dati, mime); } }
+        else if (v === 'salva') APP.scarica(nome, dati, mime);
+        return;
+      }
+      APP.scarica(nome, dati, mime); APP.toast('Scaricato ' + nome);
     };
+    m.querySelector('#istd').onclick = () => modello('Standard_DXF_Piano_Particellare.html', ES.standard.guidaHtml(), 'text/html',
+      'Guida allo standard: layer, colori, tipi di linea, altezze dei testi, regole di disegno, con il disegno dell\'esempio base. L\'esempio completo (svincolo con curve, due fogli, case) è nella pagina dei download del programma.');
+    m.querySelector('#iesb').onclick = () => modello('Esempio_Base_Piano_Particellare.dxf', ES.standard.dxf({ base: true }), 'application/dxf',
+      'Esempio semplice con un elemento per tipo: particelle e numeri, foglio, strada esistente, esproprio a cavallo dei confini, occupazione temporanea, servitù con pozzetto, richiami delle ditte, quota, legenda e cartiglio, ognuno con la sua nota. Selezionalo tutto, copialo e incollalo nel tuo disegno con punto base 0,0: arrivano anche i layer già pronti.');
+    m.querySelector('#itip').onclick = () => modello('Tipologico_Piano_Particellare.dxf', ES.standard.dxf({ esempio: false }), 'application/dxf',
+      'Tipologico vuoto: tutti i layer dello standard (nomi, colori, tipi di linea), stile dei testi, cornice A3 in scala 1:1000, cartiglio da compilare e legenda. Disegna sui layer e importa il DXF qui: si legge senza correzioni.');
     m.querySelector('#idxf').onclick = async () => {
       const [f] = await APP.scegliFile('.dxf,.dwg,.pdf'); if (!f) return;
       if (/\.pdf$/i.test(f.nome)) { await apriPdf(f); return; }
@@ -392,7 +403,7 @@ ${I.FASI.map(f => { const x = p.iter[f.k] || {}; return `<tr><td>${E(f.nome)}</t
       }
       try { impDxf = { nome: f.nome, dxf: ES.dxf.leggi(buf), ruoli: {} }; impGeo = null; }
       catch (err) { toast('DXF non leggibile: ' + err.message, 6000); return; }
-      Object.keys(impDxf.dxf.layers).forEach(l => { impDxf.ruoli[l] = A.ruoloLayer(impDxf.dxf, l); });
+      Object.keys(impDxf.dxf.layers).forEach(l => { const x = impDxf.dxf.layers[l], r = A.ruoloLayer(impDxf.dxf, l); impDxf.ruoli[l] = r === 'part' && !x.poli && x.testi ? 'testi' : r; });
       APP.render();
     };
     m.querySelector('#itab').onclick = async () => {
@@ -868,7 +879,7 @@ ${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento
 </tbody></table></div>
 <div class="g" style="margin-top:10px"><label>Foglio (se le etichette non lo indicano)<input id="ifg" value="${E(opt.fg)}"></label><label>Comune catastale<input id="icom" value="${E(opt.comune)}"></label>
 <label>Scarta schegge sotto (mq)<input id="isch" value="${opt.scheggia}"></label>
-<label>Unità del disegno<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri'], ['0.3048', 'piedi'], ['0.0254', 'pollici']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+<label>Unità del disegno${impDxf.dxf.unitaCorretta ? ' <span class="tag t-wa" title="Il file dichiara un\'unità (es. millimetri) che darebbe un disegno di pochi centimetri: è stato letto in metri. Cambia qui se non è così.">letto in metri</span>' : ''}<select id="iun">${[['1', 'metri (normale)'], ['0.001', 'millimetri'], ['0.01', 'centimetri'], ['0.1', 'decimetri'], ['0.3048', 'piedi'], ['0.0254', 'pollici']].map(([v, t]) => `<option value="${v}" ${String(opt.unita || 1) === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
 <label class="chk"><input type="checkbox" id="ifm" ${opt.fgMap ? 'checked' : ''}> Etichette «1/100» = foglio/mappale</label>
 <label class="chk"><input type="checkbox" id="isot" ${opt.sottrai ? 'checked' : ''}> Togli le sovrapposizioni tra tipi</label>
 <label class="chk"><input type="checkbox" id="isost" ${opt.sostituisci ? 'checked' : ''}> Sostituisci il disegno già importato</label></div>
@@ -879,7 +890,9 @@ ${L.map(l => { const x = impDxf.dxf.layers[l]; return `<tr><td>${E(l)}${x.spento
       leggiOpt();
       try {
         // DXF in millimetri o centimetri: le coordinate si portano in metri prima dell'analisi (tolleranze in metri)
-        const dxf = opt.unita !== 1 ? { ...impDxf.dxf, poli: impDxf.dxf.poli.map(q => ({ ...q, pts: q.pts.map(v => [v[0] * opt.unita, v[1] * opt.unita]) })), testi: impDxf.dxf.testi.map(t => ({ ...t, x: t.x * opt.unita, y: t.y * opt.unita, h: (t.h || 0) * opt.unita })) } : impDxf.dxf;
+        // in scala anche i contorni dei tratteggi e il centro delle scritte (usato per assegnarle ai poligoni)
+        const su = opt.unita, sc = a => a.map(v => [v[0] * su, v[1] * su]);
+        const dxf = su !== 1 ? { ...impDxf.dxf, poli: impDxf.dxf.poli.map(q => ({ ...q, pts: sc(q.pts), ...(q.anelli ? { anelli: q.anelli.map(sc) } : {}) })), testi: impDxf.dxf.testi.map(t => ({ ...t, x: t.x * su, y: t.y * su, h: (t.h || 0) * su, ...(t.cx != null ? { cx: t.cx * su, cy: t.cy * su } : {}) })) } : impDxf.dxf;
         impGeo = A.importaDxf(dxf, { ...opt, ruoli: impDxf.ruoli }); impGeo.origine = 'dxf';
         const nf = A.fogliDalPiano(impGeo, p.particelle); if (nf) impGeo.avvisi.unshift(`${nf} aree o particelle hanno preso il foglio dall'elenco ditte (mappale presente una sola volta, su un altro foglio)`);
       } catch (err) { toast('Analisi non riuscita: ' + err.message, 6000); console.error(err); return; }

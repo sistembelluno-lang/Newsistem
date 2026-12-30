@@ -175,5 +175,7 @@ const norm = fs.readFileSync(path.join(dir, 'Normativa_Espropri.md'), 'utf8');
 fs.writeFileSync(path.join(dir, 'Normativa_Espropri.html'), pagina('ESPROPRI_SISTEM – Normativa', mdHtml(norm)));
 // Standard DXF per i piani particellari: il modello e la sua guida (stessa fonte dei layer letti dal programma)
 fs.writeFileSync(path.join(dir, 'Standard_Piano_Particellare.dxf'), ES.standard.dxf());
+fs.writeFileSync(path.join(dir, 'Esempio_Base_Piano_Particellare.dxf'), ES.standard.dxf({ base: true }));
+fs.writeFileSync(path.join(dir, 'Tipologico_Piano_Particellare.dxf'), ES.standard.dxf({ esempio: false }));
 fs.writeFileSync(path.join(dir, 'Standard_DXF_Piano_Particellare.html'), ES.standard.guidaHtml());
 console.log('scritte le guide (processi e normativa) e lo standard DXF', versione);
